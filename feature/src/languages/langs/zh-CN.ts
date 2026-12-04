@@ -1,3 +1,4 @@
+/** 插件管理和设置界面的简体中文文案。 @module feature-language-zh-CN */
 export default {
   'zh-CN': {
     feature: {
@@ -22,6 +23,15 @@ export default {
       },
       installed: {
         title: '已安装',
+        importFromSoftware: '从其他软件导入',
+        importAction: '开始导入',
+        close: '关闭',
+        importSource: '选择软件',
+        importTips: '自动查找本机 uTools 插件并导入；插件的运行效果取决于 Rubick 对其接口的兼容程度。',
+        importSummary: '导入完成：成功 {imported} 个，跳过 {skipped} 个，失败 {failed} 个',
+        imported: '已导入',
+        skipped: '已跳过',
+        failed: '导入失败',
         tips1: '暂无任何插件',
         tips2: '去插件市场选择安装合适的插件吧！',
         developer: '开发者',

@@ -1,3 +1,4 @@
+/** 负责插件视图的创建、生命周期与插件资源路径解析。 */
 import { BrowserView, BrowserWindow, session } from 'electron';
 import path from 'path';
 import commonConst from '../../common/utils/commonConst';
@@ -18,6 +19,10 @@ const getRelativePath = (indexPath) => {
 const getPreloadPath = (plugin, pluginIndexPath) => {
   const { name, preload, tplPath, indexPath } = plugin;
   if (!preload) return;
+  // uTools 的 preload 始终相对于插件清单所在目录。
+  if (plugin.source === 'utools') {
+    return path.resolve(baseDir, 'node_modules', name, 'plugin.asar', preload);
+  }
   if (commonConst.dev()) {
     if (name === 'rubick-system-feature') {
       return path.resolve(__static, `../feature/public/preload.js`);

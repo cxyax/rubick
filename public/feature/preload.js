@@ -1,3 +1,7 @@
+/**
+ * 插件管理窗口的宿主接口，负责将插件管理操作转交给 Rubick 主进程。
+ * @module market-preload
+ */
 const remote = require('@electron/remote');
 const { ipcRenderer } = require('electron');
 
@@ -20,6 +24,11 @@ const ipcSend = (type, data) => {
 window.market = {
   getLocalPlugins() {
     return remote.getGlobal('LOCAL_PLUGINS').getLocalPlugins();
+  },
+  /** 从本机 uTools 导入插件并返回逐项结果。 */
+  importFromUtools() {
+    // 通过现有插件管理器执行扫描和导入。
+    return remote.getGlobal('LOCAL_PLUGINS').importFromUtools();
   },
   downloadPlugin(plugin) {
     return remote.getGlobal('LOCAL_PLUGINS').downloadPlugin(plugin);

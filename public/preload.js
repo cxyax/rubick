@@ -1,3 +1,7 @@
+/**
+ * 为插件窗口提供 Rubick 宿主能力，并兼容使用 uTools 全局对象的插件。
+ * 插件数据仍由 Rubick 管理，未实现的 uTools 接口不会自动补齐。
+ */
 const { ipcRenderer, shell } = require('electron');
 const { BrowserWindow, nativeTheme, screen, app } = require('@electron/remote');
 const os = require('os');
@@ -61,6 +65,11 @@ window.rubick = {
 
   setExpendHeight(height) {
     ipcSendSync('setExpendHeight', height);
+  },
+  /** 调整插件窗口高度，兼容 uTools 的接口名称。 */
+  setExpandHeight(height) {
+    // 沿用 Rubick 已有的窗口高度调整逻辑。
+    return window.rubick.setExpendHeight(height);
   },
   setSubInput(onChange, placeholder = '', isFocus) {
     typeof onChange === 'function' &&
@@ -248,3 +257,6 @@ window.rubick = {
     return win;
   },
 };
+
+// 让使用 uTools 命名的插件复用 Rubick 已实现的宿主接口和生命周期回调。
+window.utools = window.rubick;

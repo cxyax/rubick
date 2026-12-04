@@ -1,6 +1,11 @@
 <template>
   <div class="installed">
-    <div class="view-title">{{ $t('feature.installed.title') }}</div>
+    <div class="view-title">
+      <span>{{ $t('feature.installed.title') }}</span>
+      <a-button size="small" @click="importVisible = true">
+        {{ $t('feature.installed.importFromSoftware') }}
+      </a-button>
+    </div>
     <div class="view-container">
       <div v-if="!localPlugins.length">
         <a-result
@@ -103,10 +108,47 @@
         </div>
       </div>
     </div>
+    <a-modal
+      v-model:visible="importVisible"
+      :title="$t('feature.installed.importFromSoftware')"
+      :ok-text="$t('feature.installed.importAction')"
+      :cancel-text="$t('feature.installed.close')"
+      :confirm-loading="importing"
+      :cancel-button-props="{ disabled: importing }"
+      :closable="!importing"
+      :mask-closable="!importing"
+      :keyboard="!importing"
+      @ok="importPlugins"
+      @cancel="closeImport"
+    >
+      <a-form layout="vertical">
+        <a-form-item :label="$t('feature.installed.importSource')">
+          <a-select v-model:value="importSource" :disabled="importing">
+            <a-select-option value="utools">uTools</a-select-option>
+          </a-select>
+        </a-form-item>
+      </a-form>
+      <a-alert :message="$t('feature.installed.importTips')" type="info" />
+      <div v-if="importResult" class="import-result">
+        <p>{{ $t('feature.installed.importSummary', { imported: importResult.imported.length, skipped: importResult.skipped.length, failed: importResult.failed.length }) }}</p>
+        <p v-if="importResult.imported.length">{{ $t('feature.installed.imported') }}：{{ importResult.imported.join('、') }}</p>
+        <p v-if="importResult.skipped.length">{{ $t('feature.installed.skipped') }}：{{ importResult.skipped.join('、') }}</p>
+        <div v-if="importResult.failed.length">
+          {{ $t('feature.installed.failed') }}：
+          <div v-for="(item, index) in importResult.failed" :key="index">
+            {{ item.name }}：{{ item.reason }}
+          </div>
+        </div>
+      </div>
+    </a-modal>
   </div>
 </template>
 
 <script setup>
+/**
+ * 管理已安装插件及其他软件插件的导入，插件安装数据由宿主插件管理器维护。
+ * @module installed-plugins
+ */
 import { useStore } from 'vuex';
 import { computed, ref, toRaw, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -132,6 +174,40 @@ const baseDir = path.join(appPath, './rubick-plugins');
 const store = useStore();
 const route = useRoute();
 const router = useRouter();
+const importVisible = ref(false);
+const importing = ref(false);
+const importSource = ref('utools');
+const importResult = ref(null);
+
+/** 关闭导入窗口并清理本次结果。 */
+const closeImport = () => {
+  if (!importing.value) importResult.value = null;
+};
+
+/** 执行所选软件的插件导入并同步已安装列表。 */
+const importPlugins = async () => {
+  if (importing.value || importSource.value !== 'utools') return;
+  importing.value = true;
+  importResult.value = null;
+  try {
+    // 等待宿主逐项导入完成，再根据实际安装状态更新界面。
+    importResult.value = await window.market.importFromUtools();
+    const plugins = window.market.getLocalPlugins();
+    const names = new Set(plugins.map((plugin) => plugin.name));
+    store.commit('commonUpdate', {
+      localPlugins: plugins,
+      totalPlugins: store.state.totalPlugins.map((plugin) => ({
+        ...plugin,
+        isdownload: names.has(plugin.name),
+      })),
+    });
+  } catch (error) {
+    // 扫描或导入失败时保留窗口，让用户查看原因并重试。
+    message.error(error.message || String(error));
+  } finally {
+    importing.value = false;
+  }
+};
 
 const localPlugins = computed(() =>
   store.state.localPlugins.filter(
@@ -253,6 +329,9 @@ const gotoFinder = () => {
   overflow: hidden;
   height: calc(~'100vh - 34px');
   .view-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     font-size: 16px;
     font-weight: 500;
     margin-bottom: 16px;
@@ -393,5 +472,11 @@ const gotoFinder = () => {
       }
     }
   }
+}
+.import-result {
+  margin-top: 16px;
+  max-height: 240px;
+  overflow: auto;
+  color: var(--color-text-content);
 }
 </style>

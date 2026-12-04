@@ -1,3 +1,4 @@
+/** English copy for plugin management and settings. @module feature-language-en-US */
 export default {
   'en-US': {
     feature: {
@@ -21,6 +22,15 @@ export default {
       },
       installed: {
         title: 'Installed',
+        importFromSoftware: 'Import from another app',
+        importAction: 'Import',
+        close: 'Close',
+        importSource: 'Choose an app',
+        importTips: 'Find and import local uTools plugins. Their behavior depends on Rubick’s API compatibility.',
+        importSummary: 'Import finished: {imported} imported, {skipped} skipped, {failed} failed',
+        imported: 'Imported',
+        skipped: 'Skipped',
+        failed: 'Failed',
         tips1: 'There are no plug-ins.',
         tips2: 'Go to the plugin market and choose the plugin to install!',
         developer: 'Developer',
