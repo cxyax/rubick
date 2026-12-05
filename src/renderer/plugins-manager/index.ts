@@ -1,4 +1,4 @@
-import { reactive, toRefs, ref } from 'vue';
+import { computed, reactive, toRefs, ref } from 'vue';
 import { nativeImage, ipcRenderer, shell } from 'electron';
 import appSearch from '@/core/app-search';
 import { PluginHandler } from '@/core';
@@ -9,6 +9,7 @@ import commonConst from '@/common/utils/commonConst';
 import { exec } from 'child_process';
 import searchManager from './search';
 import optionsManager from './options';
+import { createAppCatalogRefresher } from './appCatalogRefresh';
 import {
   PLUGIN_INSTALL_DIR as baseDir,
   PLUGIN_HISTORY,
@@ -21,7 +22,6 @@ const createPluginManager = (): any => {
   });
 
   const state: any = reactive({
-    appList: [],
     plugins: [],
     localPlugins: [],
     currentPlugin: {},
@@ -29,20 +29,23 @@ const createPluginManager = (): any => {
     pluginHistory: [],
   });
 
-  const appList: any = ref([]);
+  const systemApps = ref<any[]>([]);
+  const localStartApps = ref<any[]>([]);
+  const appList = computed(() => {
+    const local = localStartApps.value;
+    const paths = new Set(local.map((item) => item.desc));
+    return [...systemApps.value.filter((item) => !paths.has(item.desc)), ...local];
+  });
+  const refreshApps = createAppCatalogRefresher<any>(
+    () => appSearch(nativeImage),
+    (apps) => { systemApps.value = apps; },
+    (error) => console.warn('Could not load the app catalog:', error)
+  );
 
-  const initPlugins = async () => {
+  const initPlugins = () => {
     initPluginHistory();
     initLocalStartPlugin();
-    // Registered files and folders are available even while the OS app scan runs.
-    try {
-      const apps = (await appSearch(nativeImage)) || [];
-      const local = appList.value;
-      const paths = new Set(local.map((item) => item.desc));
-      appList.value = [...apps.filter((item) => !paths.has(item.desc)), ...local];
-    } catch (error) {
-      console.warn('Could not load the app catalog:', error);
-    }
+    void refreshApps();
   };
 
   const initPluginHistory = () => {
@@ -73,17 +76,17 @@ const createPluginManager = (): any => {
       data: { id: 'rubick-local-start-app' },
     });
     if (result && result.value) {
-      appList.value = result.value.map(localStartEntry);
+      localStartApps.value = result.value.map(localStartEntry);
     }
   };
 
   window.removeLocalStartPlugin = ({ plugin }) => {
-    appList.value = appList.value.filter((app) => app.desc !== plugin.desc);
+    localStartApps.value = localStartApps.value.filter((app) => app.desc !== plugin.desc);
   };
 
   window.addLocalStartPlugin = ({ plugin }) => {
-    appList.value = [
-      ...appList.value.filter((app) => app.desc !== plugin.desc),
+    localStartApps.value = [
+      ...localStartApps.value.filter((app) => app.desc !== plugin.desc),
       localStartEntry(plugin),
     ];
   };
@@ -257,6 +260,7 @@ const createPluginManager = (): any => {
   return {
     ...toRefs(state),
     initPlugins,
+    refreshApps,
     addPlugin,
     removePlugin,
     onSearch,

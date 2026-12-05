@@ -7,120 +7,90 @@ const filePath = path.resolve(
   'C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs'
 );
 
-const appData = path.join(os.homedir(), './AppData/Roaming');
-
 const startMenu = path.join(
-  appData,
-  'Microsoft\\Windows\\Start Menu\\Programs'
+  os.homedir(),
+  'AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs'
 );
 
-const fileLists: any = [];
 const isZhRegex = /[\u4e00-\u9fa5]/;
-
 const icondir = path.join(os.tmpdir(), 'ProcessIcon');
-const exists = fs.existsSync(icondir);
-if (!exists) {
+if (!fs.existsSync(icondir)) {
   fs.mkdirSync(icondir);
 }
 
-const getico = (app) => {
+const getico = async (app) => {
+  const iconpath = path.join(icondir, `${app.name}.png`);
+  if (fs.existsSync(iconpath)) return;
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const fileIcon = require('extract-file-icon');
     const buffer = fileIcon(app.desc, 32);
-    const iconpath = path.join(icondir, `${app.name}.png`);
-
-    fs.exists(iconpath, (exists) => {
-      if (!exists) {
-        fs.writeFile(iconpath, buffer, 'base64', () => {
-          //
-        });
-      }
-    });
+    await fs.promises.writeFile(iconpath, buffer, 'base64');
   } catch (e) {
     console.log(e, app.desc);
   }
 };
 
-function fileDisplay(filePath) {
-  //根据文件路径读取文件，返回文件列表
-  fs.readdir(filePath, function (err, files) {
-    if (err) {
-      console.warn(err);
-    } else {
-      files.forEach(function (filename) {
-        const filedir = path.join(filePath, filename);
-        fs.stat(filedir, function (eror, stats) {
-          if (eror) {
-            console.warn('获取文件stats失败');
-          } else {
-            const isFile = stats.isFile(); // 是文件
-            const isDir = stats.isDirectory(); // 是文件夹
-            if (isFile) {
-              const appName = filename.split('.')[0];
-              const keyWords = [appName];
-              let appDetail: any = {};
-              try {
-                appDetail = shell.readShortcutLink(filedir);
-              } catch (e) {
-                //
-              }
-              if (
-                !appDetail.target ||
-                appDetail.target.toLowerCase().indexOf('unin') >= 0
-              )
-                return;
+function readApp(filedir: string, filename: string) {
+  let target: string;
+  try {
+    target = shell.readShortcutLink(filedir).target;
+  } catch {
+    return;
+  }
+  if (!target || target.toLowerCase().includes('unin')) return;
 
-              // C:/program/cmd.exe => cmd
-              keyWords.push(path.basename(appDetail.target, '.exe'));
+  const appName = filename.split('.')[0];
+  const keyWords = [appName, path.basename(target, '.exe')];
+  if (!isZhRegex.test(appName)) {
+    keyWords.push(
+      appName
+        .split(' ')
+        .map((word) => word[0])
+        .join('')
+    );
+  }
 
-              if (isZhRegex.test(appName)) {
-                // const [, pinyinArr] = translate(appName);
-                // const zh_firstLatter = pinyinArr.map((py) => py[0]);
-                // // 拼音
-                // keyWords.push(pinyinArr.join(''));
-                // 缩写
-                // keyWords.push(zh_firstLatter.join(''));
-              } else {
-                const firstLatter = appName
-                  .split(' ')
-                  .map((name) => name[0])
-                  .join('');
-                keyWords.push(firstLatter);
-              }
-
-              const icon = path.join(
-                os.tmpdir(),
-                'ProcessIcon',
-                `${encodeURIComponent(appName)}.png`
-              );
-
-              const appInfo = {
-                value: 'plugin',
-                desc: appDetail.target,
-                type: 'app',
-                icon,
-                pluginType: 'app',
-                action: `start "dummyclient" "${appDetail.target}"`,
-                keyWords: keyWords,
-                name: appName,
-                names: JSON.parse(JSON.stringify(keyWords)),
-              };
-              fileLists.push(appInfo);
-              getico(appInfo);
-            }
-            if (isDir) {
-              fileDisplay(filedir); // 递归，如果是文件夹，就继续遍历该文件夹下面的文件
-            }
-          }
-        });
-      });
-    }
-  });
+  const appInfo = {
+    value: 'plugin',
+    desc: target,
+    type: 'app',
+    icon: path.join(icondir, `${encodeURIComponent(appName)}.png`),
+    pluginType: 'app',
+    action: `start "dummyclient" "${target}"`,
+    keyWords,
+    name: appName,
+    names: [...keyWords],
+  };
+  void getico(appInfo);
+  return appInfo;
 }
 
-export default () => {
-  fileDisplay(filePath);
-  fileDisplay(startMenu);
-  return fileLists;
+type AppEntry = NonNullable<ReturnType<typeof readApp>>;
+
+async function fileDisplay(dir: string, apps: AppEntry[]) {
+  let entries: fs.Dirent[];
+  try {
+    entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    // A Start menu folder may be missing or removed during the scan.
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
+  for (const entry of entries) {
+    const filedir = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await fileDisplay(filedir, apps);
+    } else if (entry.isFile()) {
+      const app = readApp(filedir, entry.name);
+      if (app) apps.push(app);
+    }
+  }
+}
+
+export default async (): Promise<AppEntry[]> => {
+  const apps: AppEntry[] = [];
+  await fileDisplay(filePath, apps);
+  await fileDisplay(startMenu, apps);
+  return apps;
 };

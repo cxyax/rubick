@@ -80,6 +80,7 @@ const remote = window.require('@electron/remote');
 
 const {
   initPlugins,
+  refreshApps,
   getPluginInfo,
   options,
   resultsCurrent,
@@ -281,6 +282,7 @@ let hiddenCategory: SearchCategory = 'all';
 onUnmounted(() => hiddenSearch.clear());
 
 const onLauncherShow = () => {
+  void refreshApps();
   const saved = hiddenSearch.take(launcherConfig.value.perf.common);
   if (saved && isPlainSearch() && !searchValue.value) {
     setSearchValue(saved);

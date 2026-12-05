@@ -17,7 +17,8 @@ export default function getApps(resolve, reject, filterByAppName = false) {
     resultBuffer = Buffer.concat([resultBuffer, chunckBuffer]);
   });
 
-  profileInstalledApps.on('exit', (exitCode) => {
+  // Wait for stdout to finish before parsing the app catalog.
+  profileInstalledApps.on('close', (exitCode) => {
     if (exitCode !== 0) {
       reject([]);
       return;

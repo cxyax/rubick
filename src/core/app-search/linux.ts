@@ -8,13 +8,13 @@ const app_paths = [
 ];
 const emptyIcon = "";
 
-function dirAppRead(dir, target) {
-  let files: Array<string> | null = null;
+async function dirAppRead(dir, target) {
+  let files: string[];
   try {
-    if (!originfs.existsSync(dir)) return;
-    files = originfs.readdirSync(dir);
+    files = await originfs.promises.readdir(dir);
   } catch (e) {
-    return;
+    if (e.code === 'ENOENT') return;
+    throw e;
   }
   if (files.length !== 0) {
     for (const file of files) {
@@ -24,10 +24,10 @@ function dirAppRead(dir, target) {
   }
 }
 
-function convertEntryFile2Feature(appPath) {
-  let appInfo: any = null;
+async function convertEntryFile2Feature(appPath) {
+  let appInfo: string;
   try {
-    appInfo = originfs.readFileSync(appPath, "utf8");
+    appInfo = await originfs.promises.readFile(appPath, "utf8");
   } catch (e) {
     return null;
   }
@@ -55,7 +55,7 @@ function convertEntryFile2Feature(appPath) {
   }
 
   const targetAppInfo: any = {};
-  appInfo.match(/^[\w\-[\]]+ ?=.*$/gm).forEach((e) => {
+  (appInfo.match(/^[\w\-[\]]+ ?=.*$/gm) || []).forEach((e) => {
     const index = e.indexOf("=");
     targetAppInfo[e.substr(0, index).trim()] = e.substr(index + 1).trim();
   });
@@ -203,15 +203,13 @@ function getIcon(filePath) {
     : emptyIcon;
 }
 
-export default () => {
-  const apps: any = [];
-  const fileList = [];
-  app_paths.forEach((dir) => {
-    dirAppRead(dir, fileList);
-  });
-
-  fileList.forEach((e) => {
-    apps.push(convertEntryFile2Feature(e));
-  });
-  return apps.filter((app) => !!app);
+export default async () => {
+  const apps: any[] = [];
+  const fileList: string[] = [];
+  for (const dir of app_paths) await dirAppRead(dir, fileList);
+  for (const file of fileList) {
+    const app = await convertEntryFile2Feature(file);
+    if (app) apps.push(app);
+  }
+  return apps;
 };
