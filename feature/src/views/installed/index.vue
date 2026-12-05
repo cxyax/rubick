@@ -1,482 +1,515 @@
 <template>
-  <div class="installed">
-    <div class="view-title">
-      <span>{{ $t('feature.installed.title') }}</span>
-      <a-button size="small" @click="importVisible = true">
-        {{ $t('feature.installed.importFromSoftware') }}
-      </a-button>
-    </div>
-    <div class="view-container">
-      <div v-if="!localPlugins.length">
-        <a-result
-          class="error-content"
-          sub-title="哎呀，暂时还没有安装任何插件！"
-        >
-          <template #icon>
-            <Vue3Lottie :animationData="emptyJson" :height="240" :width="240" />
-          </template>
-          <template #extra>
-            <a-button @click="gotoFinder" key="console" type="primary">去插件市场看看吧</a-button>
-          </template>
-        </a-result>
-      </div>
-      <div class="container" v-else>
-        <div class="installed-list">
-          <div
-            :class="currentSelect[0] === plugin.name ? 'item active' : 'item'"
-            :key="index"
-            @click="currentSelect = [plugin.name]"
-            v-for="(plugin, index) in localPlugins"
-          >
-            <img :src="plugin.logo" />
-            <div class="info">
-              <div class="title">
-                {{ plugin.pluginName }}
-              </div>
-              <div class="desc">{{ plugin.description }}</div>
-            </div>
+  <section class="features-page" :aria-label="$t('feature.center.allFeatures')">
+    <header v-if="pluginDetail" class="plugin-header">
+      <div class="plugin-hero">
+        <PluginIcon :src="pluginDetail.logo" />
+        <div class="plugin-meta">
+          <div class="plugin-name">
+            <h1>{{ pluginDetail.pluginName || pluginDetail.name }}</h1>
+            <span v-if="pluginDetail.version" class="plugin-version">
+              {{ pluginDetail.version }}
+            </span>
           </div>
+          <p v-if="pluginDetail.description">{{ pluginDetail.description }}</p>
         </div>
-        <div class="plugin-detail">
-          <div class="plugin-top">
-            <div class="left">
-              <div class="title">
-                {{ pluginDetail.pluginName }}
-                <a-tag>{{ pluginDetail.version }}</a-tag>
-              </div>
-              <div class="desc">
-                {{ $t('feature.installed.developer') }}：{{
-                  `${pluginDetail.author || $t('feature.installed.unknown')}`
-                }}
-              </div>
-              <div class="desc">
-                {{ pluginDetail.description }}
-              </div>
-            </div>
-            <div class="right">
-              <a-button
-                type="primary"
-                size="small"
-                shape="round"
-                :loading="pluginDetail.isloading"
-                @click="deletePlugin(pluginDetail)"
-              >
-                {{ $t('feature.installed.remove') }}
-              </a-button>
-            </div>
+        <a-button
+          type="primary"
+          shape="round"
+          class="plugin-open"
+          :disabled="!defaultCommand"
+          :title="
+            defaultCommand ? undefined : $t('feature.installed.noDirectCommand')
+          "
+          @click="openDefault"
+        >
+          <template #icon><CaretRightOutlined aria-hidden="true" /></template>
+          {{ $t('feature.installed.open') }}
+        </a-button>
+      </div>
+      <div class="plugin-actions">
+        <a-button
+          type="text"
+          :aria-expanded="showDetails"
+          aria-controls="plugin-metadata"
+          @click="showDetails = !showDetails"
+        >
+          <template #icon><InfoCircleOutlined aria-hidden="true" /></template>
+          {{ $t('feature.installed.applicationDetails') }}
+        </a-button>
+        <a-button type="text" @click="openFolder">
+          <template #icon><FolderOpenOutlined aria-hidden="true" /></template>
+          {{ $t('feature.installed.openFolder') }}
+        </a-button>
+        <a-popconfirm
+          :title="$t('feature.installed.removeConfirm')"
+          @confirm="deletePlugin(pluginDetail)"
+        >
+          <a-button type="text" :loading="removing">
+            <template #icon>
+              <MinusCircleOutlined aria-hidden="true" />
+            </template>
+            {{ $t('feature.installed.remove') }}
+          </a-button>
+        </a-popconfirm>
+      </div>
+      <dl v-show="showDetails" id="plugin-metadata" class="plugin-metadata">
+        <dt>{{ $t('feature.installed.developer') }}</dt>
+        <dd>{{ pluginDetail.author || $t('feature.installed.unknown') }}</dd>
+        <dt>{{ $t('feature.installed.importSource') }}</dt>
+        <dd>{{ pluginDetail.source === 'utools' ? 'uTools' : 'Rubick' }}</dd>
+      </dl>
+    </header>
+    <h1 v-else class="features-title">
+      {{ $t('feature.center.allFeatures') }}
+    </h1>
+
+    <div v-if="pluginDetail?.source === 'utools'" class="imported-note">
+      <WarningOutlined />
+      <span>
+        {{ $t('feature.installed.importedPluginNote') }}
+        {{ (pluginDetail.compatibilityWarnings || []).join('；') }}
+      </span>
+    </div>
+    <div v-if="pluginId && !pluginDetail" class="empty" role="status">
+      {{ $t('feature.installed.notFound') }}
+    </div>
+    <div v-else-if="!groups.length" class="empty">
+      <p>{{ $t('feature.installed.tips1') }}</p>
+      <router-link :to="{ name: 'finder' }">
+        {{ $t('feature.market.title') }}
+      </router-link>
+      <router-link :to="{ name: 'import' }">
+        {{ $t('feature.installed.importFromSoftware') }}
+      </router-link>
+    </div>
+    <template v-else>
+      <div
+        class="feature-switch"
+        role="group"
+        :aria-label="$t('feature.center.allFeatures')"
+      >
+        <button
+          v-for="item in modes"
+          :key="item.key"
+          type="button"
+          :aria-pressed="mode === item.key"
+          @click="mode = item.key"
+        >
+          {{ $t('feature.installed.' + item.key, { count: item.count }) }}
+        </button>
+      </div>
+      <p v-if="!visibleGroups.length" class="empty" role="status">
+        {{ $t('feature.center.noFeatures') }}
+      </p>
+      <ul v-else class="feature-list">
+        <li
+          v-for="group in visibleGroups"
+          :key="group.plugin.name + ':' + group.feature.code"
+          class="feature-row"
+        >
+          <div class="feature-heading">
+            <span>
+              {{
+                group.feature.explain ||
+                group.plugin.pluginName ||
+                group.feature.code
+              }}
+            </span>
+            <span v-if="!pluginDetail" class="feature-owner">
+              {{ group.plugin.pluginName || group.plugin.name }}
+            </span>
           </div>
-          <div class="feature-container">
-            <template
-              :key="index"
-              v-for="(item, index) in pluginDetail.features"
-            >
-              <div
-                class="desc-item"
-                v-if="item.cmds.filter(cmd => !cmd.label).length > 0"
-              >
-                <div>{{ item.explain }}</div>
-                <template :key="cmd" v-for="cmd in item.cmds">
-                  <a-dropdown
-                    v-if="!cmd.label"
-                    :class="{ executable: !cmd.label }"
-                  >
-                    <template #overlay>
-                      <a-menu @click="({key}) => handleMenuClick(key, item, cmd)">
-                        <a-menu-item key="open">
-                          <CaretRightOutlined />
-                          运行
-                        </a-menu-item>
-                        <a-menu-item v-if="!hasAdded(cmd)" key="add">
-                          <PushpinOutlined />
-                          固定到超级面板
-                        </a-menu-item>
-                        <a-menu-item v-else key="remove">
-                          <PushpinFilled />
-                          从超级面板中取消固定
-                        </a-menu-item>
-                      </a-menu>
-                    </template>
-                    <a-button size="small" class="keyword-tag">
-                      {{ cmd.label || cmd }}
-                      <DownOutlined />
-                    </a-button>
-                  </a-dropdown>
+          <div class="command-row">
+            <PluginIcon v-if="!pluginDetail" :src="group.plugin.logo" />
+            <template v-for="(cmd, index) in group.cmds" :key="index">
+              <a-dropdown v-if="typeof cmd === 'string'" :trigger="['click']">
+                <a-button size="small" class="command-button">
+                  {{ cmd }}
+                  <DownOutlined />
+                </a-button>
+                <template #overlay>
+                  <a-menu @click="({ key }) => handleCommand(key, group, cmd)">
+                    <a-menu-item key="open">
+                      <CaretRightOutlined />
+                      {{ $t('feature.installed.run') }}
+                    </a-menu-item>
+                    <a-menu-item key="pin">
+                      <PushpinOutlined />
+                      {{
+                        $t(
+                          isPinned(group, cmd)
+                            ? 'feature.installed.unpin'
+                            : 'feature.installed.pin'
+                        )
+                      }}
+                    </a-menu-item>
+                  </a-menu>
                 </template>
-              </div>
+              </a-dropdown>
+              <span v-else class="match-label">
+                {{ cmd.label }}
+                <small>{{ cmd.type }}</small>
+              </span>
             </template>
           </div>
-        </div>
-      </div>
-    </div>
-    <a-modal
-      v-model:visible="importVisible"
-      :title="$t('feature.installed.importFromSoftware')"
-      :ok-text="$t('feature.installed.importAction')"
-      :cancel-text="$t('feature.installed.close')"
-      :confirm-loading="importing"
-      :cancel-button-props="{ disabled: importing }"
-      :closable="!importing"
-      :mask-closable="!importing"
-      :keyboard="!importing"
-      @ok="importPlugins"
-      @cancel="closeImport"
-    >
-      <a-form layout="vertical">
-        <a-form-item :label="$t('feature.installed.importSource')">
-          <a-select v-model:value="importSource" :disabled="importing">
-            <a-select-option value="utools">uTools</a-select-option>
-          </a-select>
-        </a-form-item>
-      </a-form>
-      <a-alert :message="$t('feature.installed.importTips')" type="info" />
-      <div v-if="importResult" class="import-result">
-        <p>{{ $t('feature.installed.importSummary', { imported: importResult.imported.length, skipped: importResult.skipped.length, failed: importResult.failed.length }) }}</p>
-        <p v-if="importResult.imported.length">{{ $t('feature.installed.imported') }}：{{ importResult.imported.join('、') }}</p>
-        <p v-if="importResult.skipped.length">{{ $t('feature.installed.skipped') }}：{{ importResult.skipped.join('、') }}</p>
-        <div v-if="importResult.failed.length">
-          {{ $t('feature.installed.failed') }}：
-          <div v-for="(item, index) in importResult.failed" :key="index">
-            {{ item.name }}：{{ item.reason }}
-          </div>
-        </div>
-      </div>
-    </a-modal>
-  </div>
+        </li>
+      </ul>
+    </template>
+  </section>
 </template>
 
 <script setup>
-/**
- * 管理已安装插件及其他软件插件的导入，插件安装数据由宿主插件管理器维护。
- * @module installed-plugins
- */
-import { useStore } from 'vuex';
-import { computed, ref, toRaw, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import path from 'path';
+import { useStore } from 'vuex';
+import { useI18n } from 'vue-i18n';
 import {
-  PushpinOutlined,
-  PushpinFilled,
   CaretRightOutlined,
   DownOutlined,
+  FolderOpenOutlined,
+  InfoCircleOutlined,
+  MinusCircleOutlined,
+  PushpinOutlined,
+  WarningOutlined,
 } from '@ant-design/icons-vue';
 import { message } from 'ant-design-vue';
-
-import emptyJson from '@/assets/lottie/empty.json';
-
-const { ipcRenderer } = window.require('electron');
-
-const remote = window.require('@electron/remote');
-const fs = window.require('fs');
-
-const appPath = remote.app.getPath('userData');
-const baseDir = path.join(appPath, './rubick-plugins');
+import PluginIcon from '@/components/PluginIcon.vue';
 
 const store = useStore();
 const route = useRoute();
 const router = useRouter();
-const importVisible = ref(false);
-const importing = ref(false);
-const importSource = ref('utools');
-const importResult = ref(null);
-
-/** 关闭导入窗口并清理本次结果。 */
-const closeImport = () => {
-  if (!importing.value) importResult.value = null;
-};
-
-/** 执行所选软件的插件导入并同步已安装列表。 */
-const importPlugins = async () => {
-  if (importing.value || importSource.value !== 'utools') return;
-  importing.value = true;
-  importResult.value = null;
-  try {
-    // 等待宿主逐项导入完成，再根据实际安装状态更新界面。
-    importResult.value = await window.market.importFromUtools();
-    const plugins = window.market.getLocalPlugins();
-    const names = new Set(plugins.map((plugin) => plugin.name));
-    store.commit('commonUpdate', {
-      localPlugins: plugins,
-      totalPlugins: store.state.totalPlugins.map((plugin) => ({
-        ...plugin,
-        isdownload: names.has(plugin.name),
-      })),
-    });
-  } catch (error) {
-    // 扫描或导入失败时保留窗口，让用户查看原因并重试。
-    message.error(error.message || String(error));
-  } finally {
-    importing.value = false;
-  }
-};
-
-const localPlugins = computed(() =>
-  store.state.localPlugins.filter(
-    (plugin) => plugin.name !== 'rubick-system-feature'
+const { t } = useI18n();
+const pluginId = computed(() => route.params.plugin || route.query.plugin);
+const pluginDetail = computed(() =>
+  store.getters.installedPlugins.find(
+    (plugin) => plugin.name === pluginId.value
   )
 );
-const updateLocalPlugin = () => store.dispatch('updateLocalPlugin');
-const startUnDownload = (name) => store.dispatch('startUnDownload', name);
-const errorUnDownload = (name) => store.dispatch('errorUnDownload', name);
-
-const currentSelect = ref([route.query.plugin || localPlugins?.value[0]?.name]);
-
-watch(localPlugins, () => {
-  currentSelect.value = [localPlugins?.value[0]?.name];
+const mode = ref('commands');
+const removing = ref(false);
+const showDetails = ref(false);
+watch(pluginId, () => {
+  mode.value = 'commands';
+  showDetails.value = false;
 });
 
-const pluginDetail = computed(() => {
-  return (
-    localPlugins.value.find((v) => v.name === currentSelect.value[0]) || {}
-  );
-});
-
-const superPanelPlugins = ref(
-  window.rubick.db.get('super-panel-user-plugins') || {
-    data: [],
-    _id: 'super-panel-user-plugins',
-  }
-);
-
-const handleMenuClick = (key, item, cmd) => {
-  if(key === 'open') {
-    openPlugin({
-      code: item.code,
-      cmd,
-    });
-  } else if (key === 'add') {
-    addCmdToSuperPanel({cmd, code: item.code});
-  } else {
-    removePluginToSuperPanel({cmd, name: item.name})
-  }
-};
-
-const addCmdToSuperPanel = ({ cmd, code }) => {
-  const plugin = {
-    ...toRaw(pluginDetail.value),
-    cmd,
-    ext: {
-      code,
-      type: 'text',
-      payload: null,
-    },
-  };
-  superPanelPlugins.value.data.push(plugin);
-  const { rev } = window.rubick.db.put(JSON.parse(JSON.stringify(superPanelPlugins.value)));
-  superPanelPlugins.value._rev = rev;
-};
-
-const removePluginToSuperPanel = ({ cmd, name }) => {
-  superPanelPlugins.value.data = toRaw(superPanelPlugins.value).data.filter(
-    (item) => {
-      if (name) return item.name !== name;
-      return item.cmd !== cmd;
-    }
-  );
-  const { rev } = window.rubick.db.put(toRaw(superPanelPlugins.value));
-  superPanelPlugins.value._rev = rev;
-};
-
-const hasAdded = (cmd) => {
-  let added = false;
-  superPanelPlugins.value.data.some((item) => {
-    if (item.cmd === cmd) {
-      added = true;
-      return true;
-    }
-    return false;
-  });
-  return added;
-};
-
-const openPlugin = ({ cmd, code }) => {
-  window.rubick.openPlugin(
-    JSON.parse(
-      JSON.stringify({
-        ...pluginDetail.value,
-        cmd,
-        ext: {
-          code,
-          type: 'text',
-          payload: null,
-        },
-      })
+const groups = computed(() => {
+  const plugins = pluginId.value
+    ? [pluginDetail.value].filter(Boolean)
+    : store.state.localPlugins;
+  return plugins
+    .flatMap((plugin) =>
+      (plugin.features || []).map((feature) => ({
+        plugin,
+        feature,
+        cmds: (feature.cmds || []).filter(
+          (cmd) => typeof cmd === 'string' || cmd?.label
+        ),
+      }))
     )
+    .filter((group) => group.cmds.length);
+});
+const defaultCommand = computed(() => {
+  const group = groups.value.find((item) =>
+    item.cmds.some((cmd) => typeof cmd === 'string')
   );
+  return (
+    group && { group, cmd: group.cmds.find((cmd) => typeof cmd === 'string') }
+  );
+});
+const modes = computed(() => [
+  {
+    key: 'commands',
+    count: groups.value.filter((group) =>
+      group.cmds.some((cmd) => typeof cmd === 'string')
+    ).length,
+  },
+  {
+    key: 'matches',
+    count: groups.value
+      .flatMap((group) => group.cmds)
+      .filter((cmd) => typeof cmd !== 'string').length,
+  },
+]);
+const visibleGroups = computed(() => {
+  const query = store.state.searchValue.toLowerCase();
+  return groups.value
+    .map((group) => {
+      const groupMatches = [
+        group.feature.explain,
+        group.plugin.pluginName,
+      ].some((value) =>
+        String(value || '')
+          .toLowerCase()
+          .includes(query)
+      );
+      const cmds = group.cmds
+        .filter(
+          (cmd) => (mode.value === 'commands') === (typeof cmd === 'string')
+        )
+        .filter(
+          (cmd) =>
+            groupMatches ||
+            String(cmd.label || cmd)
+              .toLowerCase()
+              .includes(query)
+        );
+      return { ...group, cmds };
+    })
+    .filter((group) => group.cmds.length);
+});
+
+const panelKey = 'super-panel-user-plugins';
+const readPanel = () =>
+  window.rubick.db.get(panelKey) || { _id: panelKey, data: [] };
+const pinned = ref(readPanel().data);
+const sameCommand = (item, group, cmd) =>
+  item.name === group.plugin.name &&
+  item.ext?.code === group.feature.code &&
+  item.cmd === cmd;
+const isPinned = (group, cmd) =>
+  pinned.value.some((item) => sameCommand(item, group, cmd));
+const writePanel = (panel, data) => {
+  const res = window.rubick.db.put(
+    JSON.parse(JSON.stringify({ ...panel, data }))
+  );
+  if (res?.error) throw new Error(res.message);
+  pinned.value = data;
+};
+
+const handleCommand = (key, group, cmd) => {
+  const plugin = {
+    ...group.plugin,
+    cmd,
+    ext: { code: group.feature.code, type: 'text', payload: null },
+  };
+  try {
+    if (key === 'open')
+      window.rubick.openPlugin(JSON.parse(JSON.stringify(plugin)));
+    else {
+      const panel = readPanel();
+      const data = panel.data.some((item) => sameCommand(item, group, cmd))
+        ? panel.data.filter((item) => !sameCommand(item, group, cmd))
+        : [...panel.data, plugin];
+      writePanel(panel, data);
+    }
+  } catch (error) {
+    message.error(error.message || String(error));
+  }
+};
+
+const openDefault = () => {
+  if (defaultCommand.value)
+    handleCommand('open', defaultCommand.value.group, defaultCommand.value.cmd);
+};
+
+const openFolder = async () => {
+  try {
+    const error = await window.market.openPluginFolder(pluginDetail.value.name);
+    if (error) message.error(error);
+  } catch (error) {
+    message.error(error.message || String(error));
+  }
 };
 
 const deletePlugin = async (plugin) => {
-  startUnDownload(plugin.name);
-  const timer = setTimeout(() => {
-    errorUnDownload(plugin.name);
-    message.error('卸载超时，请重试！');
-  }, 20000);
-  await window.market.deletePlugin(plugin);
-  removePluginToSuperPanel({ name: plugin.name });
-  updateLocalPlugin();
-  clearTimeout(timer);
-};
-
-const gotoFinder = () => {
-  router.push('/finder');
-  store.commit('commonUpdate', { active: ['finder'] });
+  if (removing.value) return;
+  removing.value = true;
+  try {
+    await window.market.deletePlugin(JSON.parse(JSON.stringify(plugin)));
+    store.dispatch('updateLocalPlugin');
+    router.replace({ name: 'installed' });
+    const panel = readPanel();
+    const remaining = panel.data.filter((item) => item.name !== plugin.name);
+    if (remaining.length !== panel.data.length) writePanel(panel, remaining);
+  } catch (error) {
+    message.error(error.message || t('feature.installed.removeFailed'));
+  } finally {
+    removing.value = false;
+  }
 };
 </script>
 
 <style lang="less" scoped>
-.installed {
-  box-sizing: border-box;
-  width: 100%;
-  overflow: hidden;
-  height: calc(~'100vh - 34px');
-  .view-title {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 16px;
-    font-weight: 500;
-    margin-bottom: 16px;
-    color: var(--color-text-primary);
-  }
-  .view-container {
-    border-radius: 8px;
-    background: var(--color-body-bg);
-    overflow: auto;
-    height: calc(~'100vh - 84px');
-  }
-  :deep(.ant-result-title) {
-    color: var(--color-text-primary);
-  }
-  :deep(.ant-result-subtitle) {
-    color: var(--color-text-desc);
-  }
-  .keyword-tag {
-    font-size: 13px;
-    margin: 4px;
-  }
-
-  .container {
-    box-sizing: border-box;
-    width: 100%;
-    overflow: hidden;
-    background: #f3efef;
-    height: 100%;
-    display: flex;
-  }
-
-  .installed-list {
-    width: 38%;
-    background: var(--color-body-bg);
-    height: 100%;
-    padding: 10px 0;
-    border-right: 1px solid var(--color-border-light);
-    overflow: auto;
-
-    .item {
-      padding: 10px 20px;
-      display: flex;
-      align-items: center;
-      color: var(--color-text-content);
-      border-bottom: 1px dashed var(--color-border-light);
-      cursor: pointer;
-      &:last-child {
-        border-bottom: none;
-      }
-      img {
-        width: 34px;
-        height: 34px;
-        margin-right: 12px;
-      }
-
-      .desc {
-        font-size: 12px;
-        color: var(--color-text-desc);
-        display: -webkit-box;
-        -webkit-box-orient: vertical;
-        overflow: hidden;
-        -webkit-line-clamp: 2;
-        text-overflow: ellipsis;
-      }
-
-      &.active {
-        color: var(--ant-primary-color);
-        background: var(--color-list-hover);
-      }
-    }
-  }
-
-  .plugin-detail {
-    padding: 20px 20px 0 20px;
-    box-sizing: border-box;
-    width: 62%;
-    height: 100%;
-    background: var(--color-body-bg);
-    .plugin-top {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      border-bottom: 1px solid #eee;
-      padding-bottom: 12px;
-      margin-bottom: 12px;
-      .title {
-        font-size: 16px;
-        display: flex;
-        align-items: center;
-        color: var(--color-text-primary);
-        .ant-tag {
-          background: var(--color-input-hover);
-          border: 1px solid var(--color-border-light);
-          color: var(--color-text-content);
-          margin-left: 8px;
-        }
-      }
-
-      .desc {
-        font-size: 13px;
-        color: var(--color-text-desc);
-      }
-    }
-
-    .detail-container,
-    .feature-container {
-      height: 380px;
-      overflow: auto;
-      color: var(--color-text-content);
-      img {
-        width: 100%;
-      }
-    }
-
-    .desc-item {
-      padding: 10px 0;
-      color: var(--color-text-content);
-      .ant-tag {
-        margin-top: 6px;
-
-        &.executable {
-          cursor: pointer;
-          color: var(--ant-info-color);
-          &:hover {
-            transform: translateY(-2px);
-          }
-        }
-      }
-
-      .desc-title {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-      }
-
-      .desc-info {
-        color: var(--color-text-desc);
-      }
-    }
-  }
+.features-page {
+  color: var(--color-text-primary);
 }
-.import-result {
-  margin-top: 16px;
-  max-height: 240px;
-  overflow: auto;
+.features-title,
+.plugin-header h1 {
+  font-size: 19px;
+  font-weight: 650;
+  color: inherit;
+  margin: 0;
+  word-break: break-word;
+}
+.plugin-header {
+  border-bottom: 1px solid var(--color-border-light);
+  padding-bottom: 10px;
+}
+.plugin-hero {
+  --plugin-icon-size: 54px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 3px 0 13px;
+}
+.plugin-meta {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.plugin-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 9px;
+}
+.plugin-version,
+.plugin-meta p {
+  color: var(--color-text-desc);
+  font-size: 13px;
+}
+.plugin-version {
+  font-variant-numeric: tabular-nums;
+}
+.plugin-meta p {
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+}
+.plugin-open {
+  flex-shrink: 0;
+  padding-inline: 14px;
+  font-weight: 600;
+}
+.plugin-open:not(:disabled) {
+  color: white;
+  background: color-mix(in srgb, var(--ant-primary-color) 68%, #20202a);
+  border-color: transparent;
+}
+.plugin-open:not(:disabled):hover {
+  filter: brightness(0.94);
+}
+.plugin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+.plugin-actions .ant-btn {
   color: var(--color-text-content);
+  padding-inline: 8px;
+}
+.plugin-actions .ant-btn:hover {
+  background: var(--color-list-hover);
+}
+.plugin-actions .anticon {
+  color: var(--color-text-desc);
+}
+.plugin-metadata {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: 8px 10px;
+  margin: 5px 0 0;
+  border-radius: 6px;
+  background: var(--color-menu-bg);
+  font-size: 13px;
+}
+.plugin-metadata dt {
+  color: var(--color-text-desc);
+}
+.plugin-metadata dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.imported-note {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 10px;
+  margin: 10px 0;
+  border-radius: 6px;
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+  font-size: 12px;
+}
+.feature-switch {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid var(--color-border-light);
+  margin: 16px auto 9px;
+}
+.feature-switch button {
+  border: 0;
+  min-width: 94px;
+  padding: 4px 13px;
+  background: var(--color-body-bg);
+  color: var(--color-text-desc);
+  cursor: pointer;
+}
+.feature-switch button + button {
+  border-left: 1px solid var(--color-border-light);
+}
+.feature-switch button:hover,
+.feature-switch button[aria-pressed='true'] {
+  background: var(--color-list-hover);
+  color: var(--color-text-primary);
+}
+.feature-switch button[aria-pressed='true'] {
+  font-weight: 600;
+}
+.feature-switch button:focus-visible {
+  outline: 2px solid var(--ant-primary-color);
+  outline-offset: -2px;
+}
+.feature-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.feature-row {
+  padding: 11px 0;
+  border-bottom: 1px solid var(--color-border-light);
+}
+.feature-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-bottom: 5px;
+}
+.feature-owner {
+  font-size: 12px;
+  color: var(--color-text-desc);
+}
+.command-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  --plugin-icon-size: 22px;
+}
+.command-row .command-button,
+.match-label {
+  border-radius: 14px;
+  background: var(--color-menu-bg);
+  color: var(--color-text-content);
+  border: 1px solid var(--color-border-light);
+}
+.match-label {
+  font-size: 13px;
+  padding: 2px 7px;
+}
+.match-label small {
+  color: var(--color-text-desc);
+}
+.empty {
+  padding: 24px 0;
+  color: var(--color-text-desc);
+}
+.empty a + a {
+  margin-left: 16px;
 }
 </style>

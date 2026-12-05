@@ -25,10 +25,14 @@ window.market = {
   getLocalPlugins() {
     return remote.getGlobal('LOCAL_PLUGINS').getLocalPlugins();
   },
-  /** 从本机 uTools 导入插件并返回逐项结果。 */
-  importFromUtools() {
-    // 通过现有插件管理器执行扫描和导入。
-    return remote.getGlobal('LOCAL_PLUGINS').importFromUtools();
+  scanUtoolsPlugins() {
+    return remote.getGlobal('LOCAL_PLUGINS').scanUtoolsPlugins();
+  },
+  importFromUtools(ids, reimportIds) {
+    return remote.getGlobal('LOCAL_PLUGINS').importFromUtools(ids, reimportIds);
+  },
+  openPluginFolder(name) {
+    return remote.getGlobal('LOCAL_PLUGINS').openPluginFolder(name);
   },
   downloadPlugin(plugin) {
     return remote.getGlobal('LOCAL_PLUGINS').downloadPlugin(plugin);

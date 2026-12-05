@@ -33,9 +33,11 @@
 
 <script setup>
 import { reactive, ref } from 'vue';
+import { useStore } from 'vuex';
 import { message } from 'ant-design-vue';
 import { useI18n } from 'vue-i18n';
 const { t } = useI18n();
+const store = useStore();
 
 const formRef = ref();
 const formState = reactive({
@@ -56,12 +58,15 @@ const onSubmit = () => {
 const loading = ref(false);
 const downloadPlugin = async (pluginName) => {
   loading.value = true;
-  await window.market.downloadPlugin({
-    name: pluginName,
-    isDev: true,
-  });
-  message.success(t('feature.dev.installSuccess', { pluginName: pluginName }));
-  loading.value = false;
+  try {
+    await window.market.downloadPlugin({ name: pluginName, isDev: true });
+    store.dispatch('updateLocalPlugin');
+    message.success(t('feature.dev.installSuccess', { pluginName }));
+  } catch {
+    message.error(t('feature.market.installFailed'));
+  } finally {
+    loading.value = false;
+  }
 };
 
 const refresh = () => {
@@ -69,6 +74,7 @@ const refresh = () => {
     window.market.refreshPlugin({
       name: formState.name,
     });
+    store.dispatch('updateLocalPlugin');
     message.success(
       t('feature.dev.refreshSuccess', { pluginName: formState.name })
     );

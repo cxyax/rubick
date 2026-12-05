@@ -1,229 +1,403 @@
-/** 负责插件视图的创建、生命周期与插件资源路径解析。 */
-import { BrowserView, BrowserWindow, session } from 'electron';
-import path from 'path';
-import commonConst from '../../common/utils/commonConst';
-import { PLUGIN_INSTALL_DIR as baseDir } from '@/common/constans/main';
-import localConfig from '@/main/common/initLocalConfig';
 import {
-  WINDOW_HEIGHT,
-  WINDOW_PLUGIN_HEIGHT,
-  WINDOW_WIDTH,
-} from '@/common/constans/common';
+  BrowserView,
+  BrowserWindow,
+  nativeTheme,
+  session,
+  WebContents,
+} from 'electron';
+import path from 'path';
+import { fileURLToPath, pathToFileURL } from 'url';
+import commonConst from '@/common/utils/commonConst';
+import {
+  getUtoolsArchiveFile,
+  getUtoolsPluginFolder,
+  resolvePluginResource,
+} from '@/common/utils/pluginResources';
+import { PLUGIN_INSTALL_DIR as baseDir } from '@/common/constans/main';
+import { WINDOW_HEIGHT, WINDOW_PLUGIN_HEIGHT } from '@/common/constans/common';
+import { isTranslationHub, isVariableNamingPlugin } from '@/common/utils/utoolsCompatibility';
 
-const getRelativePath = (indexPath) => {
-  return commonConst.windows()
-    ? indexPath.replace('file://', '')
-    : indexPath.replace('file:', '');
-};
+const pluginArchive = (plugin) => path.join(
+  getUtoolsPluginFolder(baseDir, plugin.name),
+  getUtoolsArchiveFile(plugin.archiveFile)
+);
 
-const getPreloadPath = (plugin, pluginIndexPath) => {
-  const { name, preload, tplPath, indexPath } = plugin;
-  if (!preload) return;
-  // uTools 的 preload 始终相对于插件清单所在目录。
-  if (plugin.source === 'utools') {
-    return path.resolve(baseDir, 'node_modules', name, 'plugin.asar', preload);
+function getPreloadPath(plugin, entry: string) {
+  if (!plugin.preload) return undefined;
+  if (plugin.source === 'utools')
+    return resolvePluginResource(pluginArchive(plugin), plugin.preload);
+  if (plugin.name === 'rubick-system-feature' && commonConst.dev()) {
+    return path.resolve(__static, '../feature/public/preload.js');
   }
-  if (commonConst.dev()) {
-    if (name === 'rubick-system-feature') {
-      return path.resolve(__static, `../feature/public/preload.js`);
+  const pluginPath = path.resolve(baseDir, 'node_modules', plugin.name);
+  if (plugin.tplPath) return path.resolve(pluginPath, plugin.preload);
+  const directory = entry.startsWith('file:')
+    ? path.dirname(fileURLToPath(entry))
+    : pluginPath;
+  return path.resolve(directory, plugin.preload);
+}
+
+function protectLocalPage(
+  contents: WebContents,
+  root: string,
+  template?: string
+) {
+  const canNavigate = (url: string) => {
+    if (template && url.split('#')[0] === template.split('#')[0]) return true;
+    try {
+      const relative = path.relative(root, fileURLToPath(url));
+      return (
+        !!relative &&
+        !path.isAbsolute(relative) &&
+        !relative.split(path.sep).includes('..')
+      );
+    } catch {
+      return false;
     }
-    if (tplPath) {
-      return path.resolve(getRelativePath(indexPath), `./`, preload);
-    }
-    return path.resolve(getRelativePath(pluginIndexPath), `../`, preload);
-  }
-  if (tplPath) {
-    return path.resolve(getRelativePath(indexPath), `./`, preload);
-  }
-  return path.resolve(getRelativePath(pluginIndexPath), `../`, preload);
-};
-
-const viewPoolManager = () => {
-  const viewPool: any = {
-    views: [],
   };
-  const maxLen = 4;
-  return {
-    getView(pluginName) {
-      return viewPool.views.find((view) => view.pluginName === pluginName);
-    },
-    addView(pluginName, view) {
-      if (this.getView(pluginName)) return;
-      if (viewPool.views.length > maxLen) {
-        viewPool.views.shift();
+  const check = (event, url: string) => {
+    if (!canNavigate(url)) event.preventDefault();
+  };
+  contents.on('will-navigate', check);
+  contents.on('will-redirect', check);
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+}
+
+const isWebUrl = (url: unknown): url is string => typeof url === 'string' && /^https?:\/\//i.test(url);
+
+function protectWebPage(contents: WebContents) {
+  const check = (event, url: string) => {
+    if (!isWebUrl(url)) event.preventDefault();
+  };
+  contents.on('will-navigate', check);
+  contents.on('will-redirect', check);
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+}
+
+function protectTranslationWebviews(win: BrowserWindow, pluginName: string) {
+  const partition = 'rubick-translation-' + pluginName;
+  const guestSession = session.fromPartition(partition);
+  guestSession.setPermissionCheckHandler(() => false);
+  guestSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  win.webContents.on('will-attach-webview', (event, prefs, params) => {
+    if (!isWebUrl(params.src)) return event.preventDefault();
+    delete prefs.preload;
+    delete params.preload;
+    delete params.allowpopups;
+    params.partition = partition;
+    Object.assign(prefs, {
+      session: guestSession,
+      partition,
+      sandbox: true,
+      contextIsolation: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      nodeIntegration: false,
+      nodeIntegrationInSubFrames: false,
+      nodeIntegrationInWorker: false,
+      webviewTag: false,
+    });
+  });
+  win.webContents.on('did-attach-webview', (_event, guest) => {
+    protectWebPage(guest);
+    guest.on('before-input-event', (event, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape' &&
+          !(input.meta || input.control || input.alt || input.shift)) {
+        event.preventDefault();
+        win.hide();
       }
-      viewPool.views.push({
-        pluginName,
-        view,
-      });
-    },
-  };
-};
+    });
+  });
+}
+
+function layoutView(view: BrowserView, window: BrowserWindow) {
+  const [width, height] = window.getContentSize();
+  view.setBounds({ x: 0, y: WINDOW_HEIGHT, width, height: Math.max(0, height - WINDOW_HEIGHT) });
+}
+
+function fitView(view: BrowserView, window: BrowserWindow, plugin) {
+  const configured = plugin.pluginSetting?.height;
+  const defaultHeight = !plugin.main && plugin.tplPath ? WINDOW_HEIGHT : WINDOW_PLUGIN_HEIGHT;
+  const height = typeof configured === 'number' && Number.isFinite(configured)
+    ? Math.max(WINDOW_HEIGHT, plugin.source === 'utools' ? WINDOW_HEIGHT + configured : configured || WINDOW_PLUGIN_HEIGHT)
+    : defaultHeight;
+  const [width] = window.getContentSize();
+  window.setContentSize(width, Math.round(height));
+  layoutView(view, window);
+}
+
+async function executeHook(contents: WebContents, hook: string, ...args: unknown[]) {
+  if (contents.isDestroyed()) return;
+  const values = args.length === 1 && args[0] === undefined
+    ? ''
+    : args.map((arg) => JSON.stringify(arg) ?? 'undefined').join(', ');
+  await contents.executeJavaScript(`window.rubick?.hooks?.on${hook}?.(${values})`).catch(() => undefined);
+}
 
 export default () => {
-  let view;
-  const viewInstance = viewPoolManager();
+  let view: BrowserView | undefined;
+  const plugins = new WeakMap<WebContents, any>();
+  const parents = new WeakMap<WebContents, WebContents>();
+  const children = new WeakMap<WebContents, Set<BrowserWindow>>();
+  const parked = new Map<string, BrowserView>();
+  const attachedWindows = new WeakSet<BrowserWindow>();
 
-  const viewReadyFn = async (window, { pluginSetting, ext }) => {
-    if (!view) return;
-    const height = pluginSetting && pluginSetting.height;
-    window.setSize(WINDOW_WIDTH, height || WINDOW_PLUGIN_HEIGHT);
-    view.setBounds({
-      x: 0,
-      y: WINDOW_HEIGHT,
-      width: WINDOW_WIDTH,
-      height: height || WINDOW_PLUGIN_HEIGHT - WINDOW_HEIGHT,
+  const attachView = (next: BrowserView, window: BrowserWindow) => {
+    view = next;
+    window.setBrowserView(next);
+    layoutView(next, window);
+    if (attachedWindows.has(window)) return;
+    attachedWindows.add(window);
+    // Native BrowserView auto-resize can leave a stale height after setContentSize
+    // on macOS. Size from the current content bounds minus the launcher header.
+    window.on('resize', () => {
+      if (view && window.getBrowserView() === view) layoutView(view, window);
     });
-    view.setAutoResize({ width: true, height: true });
-    executeHooks('PluginEnter', ext);
-    executeHooks('PluginReady', ext);
-    const config = await localConfig.getConfig();
-    const darkMode = config.perf.common.darkMode;
-    darkMode &&
-      view.webContents.executeJavaScript(
-        `document.body.classList.add("dark");window.rubick.theme="dark"`
-      );
-    window.webContents.executeJavaScript(`window.pluginLoaded()`);
+  };
+
+  const destroy = (contents: WebContents) => {
+    if (!contents.isDestroyed()) (contents as any).destroy();
+  };
+  const markLoaded = (next: BrowserView, window: BrowserWindow) => {
+    if (view === next && !window.isDestroyed())
+      window.webContents.executeJavaScript('window.pluginLoaded()').catch(() => undefined);
+  };
+  const waitForTranslationPage = async (owner: WebContents) => {
+    const child = children.get(owner)?.values().next().value;
+    if (!child || child.isDestroyed()) return;
+    // v1.3.13 sends the initial text to window.bridge immediately on enter.
+    // The child sets it when its UI mounts, after the BrowserWindow is created.
+    let timeout: ReturnType<typeof setTimeout>;
+    await Promise.race([
+      child.webContents.executeJavaScript(`new Promise(resolve => {
+        const end = Date.now() + 1000;
+        const check = () => window.bridge?.translate || Date.now() >= end ? resolve(true) : setTimeout(check, 20);
+        check();
+      })`).catch(() => undefined),
+      new Promise((resolve) => { timeout = setTimeout(resolve, 1600); }),
+    ]).finally(() => clearTimeout(timeout));
   };
 
   const init = (plugin, window: BrowserWindow) => {
-    if (view === null || view === undefined || view.inDetach) {
-      createView(plugin, window);
-      // if (viewInstance.getView(plugin.name) && !commonConst.dev()) {
-      //   view = viewInstance.getView(plugin.name).view;
-      //   window.setBrowserView(view);
-      //   view.inited = true;
-      //   viewReadyFn(window, plugin);
-      // } else {
-      //   createView(plugin, window);
-      //   viewInstance.addView(plugin.name, view);
-      // }
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      require('@electron/remote/main').enable(view.webContents);
+    const reusable = isTranslationHub(plugin) && parked.get(plugin.name);
+    if (reusable && !reusable.webContents.isDestroyed()) {
+      parked.delete(plugin.name);
+      plugins.set(reusable.webContents, plugin);
+      attachView(reusable, window);
+      fitView(reusable, window, plugin);
+      executeHook(reusable.webContents, 'PluginEnter', plugin.ext).then(() => markLoaded(reusable, window));
+      return;
     }
-  };
-
-  const createView = (plugin, window: BrowserWindow) => {
-    const {
-      tplPath,
-      indexPath,
-      development,
-      name,
-      main = 'index.html',
-      pluginSetting,
-      ext,
-    } = plugin;
-    let pluginIndexPath = tplPath || indexPath;
-    let preloadPath;
-    let darkMode;
-    // 开发环境
-    if (commonConst.dev() && development) {
-      pluginIndexPath = development;
-      const pluginPath = path.resolve(baseDir, 'node_modules', name);
-      preloadPath = `file://${path.join(pluginPath, './', main)}`;
-    }
-    // 再尝试去找
-    if (plugin.name === 'rubick-system-feature' && !pluginIndexPath) {
-      pluginIndexPath = commonConst.dev()
-        ? 'http://localhost:8081/#/'
-        : `file://${__static}/feature/index.html`;
-    }
-    if (!pluginIndexPath) {
-      const pluginPath = path.resolve(baseDir, 'node_modules', name);
-      pluginIndexPath = `file://${path.join(pluginPath, './', main)}`;
-    }
-    const preload = getPreloadPath(plugin, preloadPath || pluginIndexPath);
-
-    const ses = session.fromPartition('<' + name + '>');
-    ses.setPreloads([`${__static}/preload.js`]);
-
-    view = new BrowserView({
+    const imported = plugin.source === 'utools';
+    const root = imported ? pluginArchive(plugin) : '';
+    const localFolder = imported
+      ? path.dirname(root)
+      : path.resolve(baseDir, 'node_modules', plugin.name);
+    const entry =
+      imported && plugin.main
+        ? pathToFileURL(resolvePluginResource(localFolder, plugin.main)).href
+        : plugin.tplPath ||
+          plugin.indexPath ||
+          pathToFileURL(path.join(localFolder, plugin.main || 'index.html'))
+            .href;
+    // Existing Rubick dev plugins can supply a dev server entry and a local preload.
+    const url =
+      !imported && commonConst.dev() && plugin.development
+        ? plugin.development
+        : entry;
+    const ses = session.fromPartition('<' + plugin.name + '>');
+    ses.setPreloads([path.join(__static, 'preload.js')]);
+    const next = new BrowserView({
       webPreferences: {
         webSecurity: false,
         nodeIntegration: true,
         contextIsolation: false,
         devTools: true,
-        webviewTag: true,
-        preload,
+        webviewTag: !imported,
+        preload: getPreloadPath(plugin, entry),
         session: ses,
         defaultFontSize: 14,
-        defaultFontFamily: {
-          standard: 'system-ui',
-          serif: 'system-ui',
-        },
+        defaultFontFamily: { standard: 'system-ui', serif: 'system-ui' },
         spellcheck: false,
       },
     });
-    window.setBrowserView(view);
-    view.webContents.loadURL(pluginIndexPath);
-    view.webContents.once('dom-ready', () => viewReadyFn(window, plugin));
-    // 修复请求跨域问题
-    view.webContents.session.webRequest.onBeforeSendHeaders(
-      (details, callback) => {
-        callback({
-          requestHeaders: { referer: '*', ...details.requestHeaders },
-        });
-      }
-    );
+    const contents = next.webContents;
+    // Enable the host preload before it runs.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    require('@electron/remote/main').enable(contents);
+    if (imported) protectLocalPage(contents, root, plugin.tplPath);
+    plugins.set(contents, plugin);
+    attachView(next, window);
 
-    view.webContents.session.webRequest.onHeadersReceived(
-      (details, callback) => {
-        callback({
-          responseHeaders: {
-            'Access-Control-Allow-Origin': ['*'],
-            ...details.responseHeaders,
-          },
-        });
+    contents.once('dom-ready', async () => {
+      if (view !== next || window.isDestroyed()) return;
+      fitView(next, window, plugin);
+      if (nativeTheme.shouldUseDarkColors) {
+        await contents
+          .executeJavaScript(
+            'document.body.classList.add("dark"); window.rubick.theme = "dark";'
+          )
+          .catch(() => undefined);
       }
-    );
+      if (view !== next) return;
+      if (imported) {
+        await executeHook(contents, 'PluginReady');
+        if (isTranslationHub(plugin)) await waitForTranslationPage(contents);
+        if (view === next) {
+          // Only the hosted list template gets this second, private argument.
+          if (!plugin.main && isVariableNamingPlugin(plugin))
+            await executeHook(contents, 'PluginEnter', plugin.ext, 'variable-naming');
+          else await executeHook(contents, 'PluginEnter', plugin.ext);
+        }
+      } else {
+        await executeHook(contents, 'PluginEnter', plugin.ext);
+        if (view === next)
+          await executeHook(contents, 'PluginReady', plugin.ext);
+      }
+      markLoaded(next, window);
+    });
+
+    ses.webRequest.onBeforeSendHeaders((details, callback) => {
+      callback({ requestHeaders: { referer: '*', ...details.requestHeaders } });
+    });
+    ses.webRequest.onHeadersReceived((details, callback) => {
+      callback({
+        responseHeaders: {
+          'Access-Control-Allow-Origin': ['*'],
+          ...details.responseHeaders,
+        },
+      });
+    });
+    contents.loadURL(url).catch(() => {
+      if (view === next && !window.isDestroyed()) {
+        window.webContents
+          .executeJavaScript('window.pluginLoadFailed()')
+          .catch(() => undefined);
+      }
+    });
   };
 
-  const removeView = (window: BrowserWindow) => {
+  const removeView = (window: BrowserWindow, keepChildOwner = false) => {
     if (!view) return;
-    executeHooks('PluginOut', null);
-    // 先记住这次要移除的视图，防止后面异步代码里全局引用被换掉
-    const snapshotView = view;
-    setTimeout(() => {
-      // 获取当前视图，判断是否已经换成了新视图
-      const currentView = window.getBrowserView?.();
-      window.removeBrowserView(snapshotView);
+    const previous = view;
+    const contents = previous.webContents;
+    const plugin = plugins.get(contents);
+    view = undefined;
+    window.setBrowserView(null);
+    // Translation Hub exits the launcher but its child sends hide/close/pin to this preload.
+    if (keepChildOwner && isTranslationHub(plugin) && children.get(contents)?.size) {
+      parked.set(plugin.name, previous);
+      executeHook(contents, 'PluginOut', false);
+      return;
+    }
+    // Give onPluginOut a chance to finish without blocking the next plugin.
+    const timer = setTimeout(() => destroy(contents), 1500);
+    executeHook(
+      contents,
+      'PluginOut',
+      plugin?.source === 'utools' ? false : undefined
+    ).finally(() => {
+      clearTimeout(timer);
+      destroy(contents);
+    });
+  };
 
-      // 主窗口的插件视图仍然挂着旧实例时，需要还原主窗口 UI
-      if (!snapshotView.inDetach) {
-        // 如果窗口还挂着旧视图，说明还没换掉，需要把主窗口恢复到初始状态
-        if (currentView === snapshotView) {
-          window.setBrowserView(null);
-          if (view === snapshotView) {
-            window.webContents?.executeJavaScript(`window.initRubick()`);
-            view = undefined;
+  const takeView = (window: BrowserWindow) => {
+    const previous = view;
+    if (!previous) return;
+    view = undefined;
+    window.setBrowserView(null);
+    return previous;
+  };
+
+  const createUtoolsChild = (
+    sender: WebContents,
+    url: string,
+    options: Electron.BrowserWindowConstructorOptions = {}
+  ) => {
+    const plugin = plugins.get(sender);
+    if (plugin?.source !== 'utools' || typeof url !== 'string' || !url) return;
+    const remotePage = isWebUrl(url);
+    const root = pluginArchive(plugin);
+    const prefs = options.webPreferences || {};
+    const translation = !remotePage && isTranslationHub(plugin);
+    const webviewTag = translation && prefs.webviewTag === true;
+    const localPath = (value: string) => resolvePluginResource(root, value);
+    let preload: string | undefined;
+    let entry = url;
+    if (!remotePage) {
+      const [, file, search, hash] =
+        /^([^?#]+)(\?[^#]*)?(#.*)?$/.exec(url) || [];
+      const fileUrl = pathToFileURL(localPath(file));
+      if (search) fileUrl.search = search;
+      if (hash) fileUrl.hash = hash;
+      entry = fileUrl.href;
+      preload = prefs.preload ? localPath(prefs.preload) : undefined;
+    }
+    const win = new BrowserWindow({
+      title: plugin.pluginName,
+      ...options,
+      show: false,
+      webPreferences: remotePage
+        ? {
+            sandbox: true,
+            contextIsolation: true,
+            nodeIntegration: false,
+            webSecurity: true,
           }
-        }
-        snapshotView.webContents?.destroy();
+        : {
+            contextIsolation: false,
+            nodeIntegration: prefs.nodeIntegration ?? true,
+            sandbox: false,
+            session: sender.session,
+            preload,
+            webviewTag,
+          },
+    });
+    if (!remotePage) {
+      plugins.set(win.webContents, plugin);
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      require('@electron/remote/main').enable(win.webContents);
+      protectLocalPage(win.webContents, root);
+      parents.set(win.webContents, sender);
+      if (webviewTag) protectTranslationWebviews(win, plugin.name);
+      if (translation) {
+        const owned = children.get(sender) || new Set<BrowserWindow>();
+        owned.add(win);
+        children.set(sender, owned);
+        win.on('closed', () => {
+          owned.delete(win);
+          if (owned.size || parked.get(plugin.name)?.webContents !== sender) return;
+          parked.delete(plugin.name);
+          destroy(sender);
+        });
+        sender.once('destroyed', () => { if (!win.isDestroyed()) win.destroy(); });
       }
-      // 分离窗口只需释放全局引用，视图由分离窗口继续管理
-      else if (view === snapshotView) {
-        view = undefined;
-      }
-    }, 0);
+    } else {
+      protectWebPage(win.webContents);
+    }
+    if (options.show !== false) win.once('ready-to-show', () => win.show());
+    win.loadURL(entry).catch(() => win.isDestroyed() || win.close());
+    return win.id;
   };
 
-  const getView = () => view;
-
-  const executeHooks = (hook, data) => {
-    if (!view) return;
-    const evalJs = `if(window.rubick && window.rubick.hooks && typeof window.rubick.hooks.on${hook} === 'function' ) {
-          try {
-            window.rubick.hooks.on${hook}(${data ? JSON.stringify(data) : ''});
-          } catch(e) {}
-        }
-      `;
-    view.webContents?.executeJavaScript(evalJs);
+  const sendToUtoolsParent = (sender: WebContents, channel: unknown, args: unknown) => {
+    const parent = parents.get(sender);
+    if (!parent || parent.isDestroyed() || typeof channel !== 'string' || !channel || !Array.isArray(args)) return false;
+    parent.send(channel, ...args);
+    return true;
   };
 
   return {
     init,
-    getView,
+    getView: () => view,
+    getPlugin: (contents: WebContents) => plugins.get(contents),
     removeView,
-    executeHooks,
+    takeView,
+    createUtoolsChild,
+    sendToUtoolsParent,
+    executeIn: executeHook,
+    executeHooks: (hook: string, data?: unknown) =>
+      view && executeHook(view.webContents, hook, data),
   };
 };

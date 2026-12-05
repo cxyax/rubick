@@ -18,13 +18,13 @@ interface Window {
   setSubInput: ({ placeholder }: { placeholder: string }) => void;
   setSubInputValue: ({ value }: { value: string }) => void;
   removeSubInput: () => void;
-  loadPlugin: (plugin: any) => void;
   updatePlugin: (plugin: any) => void;
   initRubick: () => void;
   addLocalStartPlugin: (plugin: any) => void;
   removeLocalStartPlugin: (plugin: any) => void;
   setCurrentPlugin: (plugin: any) => void;
   pluginLoaded: () => void;
+  pluginLoadFailed: () => void;
   getMainInputInfo: () => any;
   searchFocus: (args: any, strict?: boolean) => any;
 }

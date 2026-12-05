@@ -1,284 +1,254 @@
 <template>
-  <div class="panel-item">
-    <h3 class="title">{{ title }}</h3>
-    <div class="list-item">
-      <a-list
-        :grid="{ gutter: 16, column: 2 }"
-        :data-source="list.filter((item) => !!item)"
+  <section class="panel-item">
+    <h2 v-if="title">{{ title }}</h2>
+    <ul class="catalog-list">
+      <li
+        v-for="item in list.filter(Boolean)"
+        :key="item.name"
+        class="catalog-item"
       >
-        <template #renderItem="{ item, index }">
-          <a-list-item v-if="item" @click="showDetail(index)">
-            <template #actions>
-              <a-button
-                class="download-plugin-btn"
-                type="text"
-                :loading="item.isloading"
-              >
-                <CloudDownloadOutlined
-                  v-if="!item.isloading && !item.isdownload"
-                  @click.stop="downloadPlugin(item, index)"
-                  style="font-size: 20px; cursor: pointer"
-                />
-                <SelectOutlined
-                  v-if="!item.isloading && item.isdownload"
-                  @click.stop="openPlugin(item)"
-                  style="font-size: 18px; cursor: pointer"
-                />
-              </a-button>
-            </template>
-            <a-list-item-meta>
-              <template #description>
-                <span class="ellipse desc">{{ item.description }}</span>
-              </template>
-              <template #title>
-                <span class="ellipse">{{ item.pluginName }}</span>
-              </template>
-              <template #avatar>
-                <a-avatar :src="item.logo" />
-              </template>
-            </a-list-item-meta>
-          </a-list-item>
-        </template>
-      </a-list>
-    </div>
-    <a-drawer
-      width="77%"
-      v-if="visible"
-      placement="right"
-      :closable="false"
-      :visible="visible"
-      class="plugin-info"
-      :style="{ position: 'absolute' }"
-      @close="visible = false"
-    >
-      <template #title>
-        <div class="plugin-title-info">
-          <div class="info">
-            <img :src="detail.logo" class="plugin-icon" />
-            <div class="plugin-desc">
-              <div>
-                <div class="title">
-                  {{ detail.pluginName }}
-                </div>
-                <div class="desc">
-                  {{ detail.description }}
-                </div>
-              </div>
-              <a-button
-                v-if="!detail.isdownload"
-                @click.stop="downloadPlugin(detail)"
-                shape="round"
-                type="primary"
-                :loading="detail.isloading"
-              >
-                <template #icon>
-                  <CloudDownloadOutlined
-                    v-show="!detail.isloading && !detail.isdownload"
-                  />
-                </template>
-                {{ $t('feature.market.install') }}
-              </a-button>
-            </div>
-          </div>
-        </div>
-      </template>
-      <a-spin :spinning="!content" tip="内容加载中...">
-        <div v-if="content !== 'error'" v-html="content" class="home-page-container"></div>
-        <a-result
-          class="error-content"
-          v-else
-          sub-title="插件主页内容走丢啦！"
+        <button type="button" class="catalog-detail" @click="showDetail(item)">
+          <PluginIcon :src="item.logo" />
+          <span class="catalog-copy">
+            <strong :title="item.pluginName">{{ item.pluginName }}</strong>
+            <span :title="item.description">{{ item.description }}</span>
+          </span>
+        </button>
+        <a-button
+          v-if="item.isdownload"
+          class="catalog-action"
+          type="text"
+          size="small"
+          :title="$t('feature.market.open')"
+          :aria-label="item.pluginName + ' · ' + $t('feature.market.open')"
+          @click="showInstalled(item)"
         >
-          <template #icon>
-            <Vue3Lottie :animationData="notFountJson" :height="240" :width="240" />
-          </template>
-        </a-result>
-      </a-spin>
+          <SelectOutlined />
+        </a-button>
+        <a-button
+          v-else
+          class="catalog-action"
+          type="text"
+          size="small"
+          :title="$t('feature.market.install')"
+          :aria-label="item.pluginName + ' · ' + $t('feature.market.install')"
+          :loading="item.isloading"
+          @click="downloadPlugin(item)"
+        >
+          <CloudDownloadOutlined />
+        </a-button>
+      </li>
+    </ul>
+    <a-drawer
+      v-if="detail"
+      placement="right"
+      width="77%"
+      :title="detail.pluginName"
+      :visible="!!detail"
+      class="plugin-info"
+      @close="closeDetail"
+    >
+      <div class="drawer-meta">
+        <PluginIcon :src="detail.logo" />
+        <p>{{ detail.description }}</p>
+        <a-button v-if="detail.isdownload" @click="showInstalled(detail)">
+          {{ $t('feature.market.open') }}
+        </a-button>
+        <a-button
+          v-else
+          type="primary"
+          :loading="detail.isloading"
+          @click="downloadPlugin(detail)"
+        >
+          {{ $t('feature.market.install') }}
+        </a-button>
+      </div>
+      <a-skeleton v-if="detailLoading" active />
+      <!-- MarkdownIt disables raw HTML in the remote documentation. -->
+      <div v-else-if="content" class="home-page-container" v-html="content" />
     </a-drawer>
-  </div>
+  </section>
 </template>
 
 <script setup>
-import {
-  CloudDownloadOutlined,
-  ArrowLeftOutlined,
-  SelectOutlined
-} from '@ant-design/icons-vue';
-
+import { CloudDownloadOutlined, SelectOutlined } from '@ant-design/icons-vue';
 import { defineProps, ref, computed } from 'vue';
 import { useStore } from 'vuex';
 import { message } from 'ant-design-vue';
 import MarkdownIt from 'markdown-it';
 import { useRouter } from 'vue-router';
-import request from '@/assets/request/index';
-import notFountJson from '@/assets/lottie/404.json';
 import { useI18n } from 'vue-i18n';
-const { t } = useI18n();
+import request from '@/assets/request/index';
+import PluginIcon from '@/components/PluginIcon.vue';
 
+const { t } = useI18n();
 const store = useStore();
 const router = useRouter();
-
-const startDownload = (name) => store.dispatch('startDownload', name);
-const successDownload = (name) => store.dispatch('successDownload', name);
-
 const props = defineProps({
-  list: {
-    type: [Array],
-    default: () => [],
-  },
+  list: { type: Array, default: () => [] },
   title: String,
 });
-
-const downloadPlugin = async (plugin) => {
-  startDownload(plugin.name);
-  await window.market.downloadPlugin(plugin);
-  message.success(t('feature.dev.installSuccess', { pluginName: plugin.pluginName }));
-  successDownload(plugin.name);
-};
-
-const visible = ref(false);
-const showIndex = ref(0);
+const detailName = ref('');
+const detail = computed(
+  () =>
+    detailName.value &&
+    props.list.find((item) => item?.name === detailName.value)
+);
+const detailLoading = ref(false);
 const markdown = new MarkdownIt();
 const content = ref('');
+let detailRequest = 0;
 
-const showDetail = async (index) => {
-  const item = props.list[index];
-  visible.value = true;
-  showIndex.value = index;
-  content.value = '';
-  let mdContent = '暂无内容';
+const downloadPlugin = async (plugin) => {
+  if (plugin.isloading) return;
+  store.dispatch('startDownload', plugin.name);
   try {
-    if (item.homePage) {
-      mdContent = await request.getPluginDetail(item.homePage);
-    }
-    content.value = markdown.render(mdContent);
-  } catch (e) {
-    content.value = 'error';
+    await window.market.downloadPlugin(JSON.parse(JSON.stringify(plugin)));
+    message.success(
+      t('feature.dev.installSuccess', { pluginName: plugin.pluginName })
+    );
+  } catch {
+    message.error(t('feature.market.installFailed'));
+  } finally {
+    store.dispatch('finishDownload', plugin.name);
   }
 };
 
-const detail = computed(() => props.list[showIndex.value]);
-
-const openPlugin = (item) => {
-  store.commit('commonUpdate', {active: ['installed']})
-  router.push({
-    path: '/installed',
-    query: {plugin: item.name}
-  });
+const showDetail = async (item) => {
+  const revision = ++detailRequest;
+  detailName.value = item.name;
+  content.value = '';
+  detailLoading.value = !!item.homePage;
+  if (!item.homePage) return;
+  try {
+    const doc = await request.getPluginDetail(item.homePage);
+    if (detailRequest === revision && typeof doc === 'string')
+      content.value = markdown.render(doc);
+  } catch {
+    /* The title, description and install action work without a README. */
+  } finally {
+    if (detailRequest === revision) detailLoading.value = false;
+  }
+};
+const closeDetail = () => {
+  detailRequest += 1;
+  detailName.value = '';
+};
+const showInstalled = (item) => {
+  closeDetail();
+  router.push({ name: 'plugin', params: { plugin: item.name } });
 };
 </script>
 
-<style lang="less">
-&::-webkit-scrollbar {
-  width: 0;
-}
+<style lang="less" scoped>
 .panel-item {
-  margin-bottom: 17px;
-  .download-plugin-btn {
-    color: var(--ant-primary-color);
+  margin-bottom: 16px;
+}
+h2 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--color-text-primary);
+}
+.catalog-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.catalog-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  border-bottom: 1px solid var(--color-border-light);
+}
+.catalog-detail {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 9px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-text-primary);
+  text-align: left;
+  cursor: pointer;
+  --plugin-icon-size: 35px;
+}
+.catalog-detail:hover,
+.catalog-action:hover {
+  background: var(--color-menu-bg);
+}
+.catalog-detail:focus-visible {
+  outline: 2px solid var(--ant-primary-color);
+  outline-offset: -2px;
+}
+.catalog-copy {
+  display: grid;
+  min-width: 0;
+}
+.catalog-copy strong,
+.catalog-copy span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.catalog-copy strong {
+  font-weight: 600;
+}
+.catalog-copy span {
+  color: var(--color-text-desc);
+  font-size: 12px;
+}
+.catalog-action {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--ant-primary-color);
+  font-size: 15px;
+}
+.drawer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  --plugin-icon-size: 38px;
+}
+.drawer-meta p {
+  flex: 1;
+  min-width: 130px;
+  margin: 0;
+}
+.home-page-container :deep(img) {
+  max-width: 100%;
+}
+@media (max-width: 580px) {
+  .catalog-list {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .title {
-    margin-bottom: 30px;
+}
+</style>
+
+<style lang="less">
+.plugin-info {
+  .ant-drawer-content,
+  .ant-drawer-header {
+    background: var(--color-body-bg);
+    color: var(--color-text-content);
+  }
+  .ant-drawer-title,
+  .ant-drawer-close {
     color: var(--color-text-primary);
   }
-  .ellipse {
-    display: inline-block;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    width: 100%;
-    color: var(--color-text-content);
-    &.desc {
-      color: var(--color-text-desc);
-    }
-  }
-  &:after {
-    content: ' ';
-    display: block;
-    width: 100%;
-    height: 1px;
-    border-bottom: 1px solid var(--color-border-light);
-    transform: scaleY(0.5);
-  }
-  .ant-list-item {
-    display: flex !important;
-  }
-
-  &:last-child {
-    &:after {
-      border-bottom: none;
-    }
-  }
-}
-.plugin-info {
-  width: 100%;
-
-  .ant-drawer-content-wrapper {
-    box-shadow: none !important;
-    .ant-drawer-content {
-      background: var(--color-body-bg);
-    }
-    .ant-drawer-header {
-      background: var(--color-body-bg);
-      border-bottom: 1px solid var(--color-border-light);
-    }
-  }
-}
-
-.dark {
-  .plugin-title-info {
-    .back-icon {
-      filter: invert(1) brightness(200%);
-    }
-  }
-}
-
-.plugin-title-info {
-  display: flex;
-  align-items: flex-start;
-  width: 100%;
-  .info {
-    width: 100%;
-    display: flex;
-    align-items: flex-start;
-
-    .plugin-icon {
-      width: 40px;
-      height: 40px;
-      margin-right: 20px;
-    }
-
-    .plugin-desc {
-      flex: 1;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      .title {
-        font-size: 18px;
-        font-weight: bold;
-        color: var(--color-text-primary);
-      }
-
-      .desc {
-        font-size: 12px;
-        font-weight: normal;
-        color: var(--color-text-desc);
-      }
-    }
-  }
-}
-.error-content {
-  &.ant-result {
-    padding: 0;
-  }
-}
-.home-page-container {
-  min-height: 200px;
-  * {
-    color: var(--color-text-content);
-  }
-  img {
-    width: 100%;
+  .ant-drawer-header {
+    border-bottom-color: var(--color-border-light);
   }
 }
 </style>

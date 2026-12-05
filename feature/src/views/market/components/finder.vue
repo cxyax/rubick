@@ -1,137 +1,106 @@
 <template>
   <div class="finder">
-    <Carousel :itemsToShow="2" :transition="500">
-      <Slide :key="index" v-for="(banner, index) in data.banners || []">
-        <img class="carousel__item" @click="jumpTo(banner.link)" :src="banner.src" />
+    <Carousel
+      v-if="data.banners?.length"
+      :items-to-show="Math.min(data.banners.length, 2)"
+    >
+      <Slide v-for="banner in data.banners" :key="banner.src">
+        <button
+          type="button"
+          class="banner"
+          :aria-label="banner.title || $t('feature.market.explore')"
+          @click="jumpTo(banner.link)"
+        >
+          <img :src="banner.src" alt="" />
+        </button>
       </Slide>
     </Carousel>
-    <a-divider />
     <PluginList
-      v-if="must && !!must.length"
-      @downloadSuccess="downloadSuccess"
-      :title="$t('feature.market.finder.must')"
-      :list="must"
-    />
-    <PluginList
-      v-if="recommend && !!recommend.length"
-      @downloadSuccess="downloadSuccess"
+      v-if="featured.length"
       :title="$t('feature.market.finder.recommended')"
-      :list="recommend"
+      :list="featured"
     />
     <PluginList
-      v-if="newList && !!newList.length"
-      :title="$t('feature.market.finder.lastUpdated')"
-      :list="newList"
+      v-if="essentials.length"
+      :title="$t('feature.market.finder.must')"
+      :list="essentials"
     />
+    <PluginList
+      v-if="latest.length"
+      :title="$t('feature.market.finder.lastUpdated')"
+      :list="latest"
+    />
+    <p v-else-if="!featured.length && !essentials.length" class="market-empty">
+      {{ $t('feature.market.noResults') }}
+    </p>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onBeforeMount } from 'vue';
+import { useStore } from 'vuex';
 import 'vue3-carousel/dist/carousel.css';
 import { Carousel, Slide } from 'vue3-carousel';
-import request from '../../../assets/request/index';
+import request from '@/assets/request/index';
 import PluginList from './plugin-list.vue';
 
-import { useStore } from 'vuex';
 const store = useStore();
-const totalPlugins = computed(() => store.state.totalPlugins);
-
-const data = ref([]);
+const data = ref({});
+const catalog = computed(
+  () => new Map(store.state.totalPlugins.map((plugin) => [plugin.name, plugin]))
+);
+const fromList = (list) =>
+  (Array.isArray(list) ? list : [])
+    .map((name) => catalog.value.get(name))
+    .filter(Boolean);
+const featured = computed(() => fromList(data.value.recommend));
+const essentials = computed(() => fromList(data.value.must));
+const latest = computed(() => {
+  const recent = fromList(data.value.new);
+  return recent.length ? recent : store.state.totalPlugins;
+});
 
 onBeforeMount(async () => {
-  data.value = await request.getFinderDetail();
+  try {
+    data.value = (await request.getFinderDetail()) || {};
+  } catch {
+    /* The catalog remains usable without curated recommendations. */
+  }
 });
-
-const must = computed(() => {
-  const defaultData = data.value.must || [];
-  if (!defaultData.length) return [];
-  return defaultData.map((plugin) => {
-    let searchInfo = null;
-    totalPlugins.value.forEach((t) => {
-      if (t.name === plugin) {
-        searchInfo = t;
-      }
-    });
-    return searchInfo;
-  });
-});
-
 const jumpTo = (url) => {
-  window.rubick.shellOpenExternal(url);
+  if (typeof url === 'string' && /^https?:/i.test(url))
+    window.rubick.shellOpenExternal(url);
 };
-
-const recommend = computed(() => {
-  const defaultData = data.value.recommend || [];
-  if (!defaultData.length) return [];
-  return defaultData.map((plugin) => {
-    let searchInfo = null;
-    totalPlugins.value.forEach((t) => {
-      if (t.name === plugin) {
-        searchInfo = t;
-      }
-    });
-    return searchInfo;
-  });
-});
-
-const newList = computed(() => {
-  const defaultData = data.value.new || [];
-  if (!defaultData.length) return [];
-  return defaultData.map((plugin) => {
-    let searchInfo = null;
-    totalPlugins.value.forEach((t) => {
-      if (t.name === plugin) {
-        searchInfo = t;
-      }
-    });
-    return searchInfo;
-  });
-});
 </script>
 
-<style lang="less">
+<style scoped>
 .finder {
-  position: relative;
   width: 100%;
-  overflow-x: hidden;
-  box-sizing: border-box;
-  &::-webkit-scrollbar {
-    width: 0;
-  }
-  .ant-divider-horizontal {
-    margin: 17px 0;
-  }
+  min-width: 0;
 }
-
-
-.carousel__item {
-  cursor: pointer;
-  min-height: 180px;
+.banner {
   width: 100%;
-  background-color: var(--vc-clr-primary);
-  color: var(--vc-clr-white);
-  font-size: 20px;
+  padding: 0;
+  border: 0;
   border-radius: 8px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
+  overflow: hidden;
+  background: var(--color-menu-bg);
+  cursor: pointer;
 }
-
-.carousel__track {
-  margin-bottom: 0;
+.banner img {
+  display: block;
+  width: 100%;
+  height: clamp(88px, 24vh, 156px);
+  object-fit: contain;
 }
-
-.carousel__slide {
-  padding-right: 6px;
-  &:last-child {
-    padding-left: 6px;
-  }
+.finder :deep(.carousel) {
+  margin-bottom: 18px;
 }
-
-.carousel__prev,
-.carousel__next {
-  box-sizing: content-box;
-  border: 5px solid white;
+.finder :deep(.carousel__slide + .carousel__slide) {
+  padding-left: 6px;
+}
+.market-empty {
+  margin-top: 24px;
+  color: var(--color-text-desc);
 }
 </style>

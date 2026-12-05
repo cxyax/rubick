@@ -1,653 +1,574 @@
 <template>
-  <div class="settings">
-    <div class="view-title"> {{ $t('feature.settings.title') }}</div>
-    <div class="view-container">
-      <a-menu v-model:selectedKeys="currentSelect" mode="horizontal">
-        <a-menu-item key="userInfo">
-          {{ $t('feature.settings.account.accountInfo') }}
-        </a-menu-item>
-        <a-menu-item key="normal">
-          {{ $t('feature.settings.basic.title') }}
-        </a-menu-item>
-        <a-menu-item key="localstart">
-          {{ $t('feature.settings.localstart.title') }}
-        </a-menu-item>
-        <a-menu-item key="global">
-          {{ $t('feature.settings.global.title') }}
-        </a-menu-item>
-        <!--        <a-menu-item key="superpanel">-->
-        <!--          <template #icon>-->
-        <!--            <FileAddOutlined />-->
-        <!--          </template>-->
-        <!--          {{ $t('feature.settings.superPanel.title') }}-->
-        <!--        </a-menu-item>-->
-        <a-menu-item key="database">
-          {{ $t('feature.settings.database.title') }}
-        </a-menu-item>
-        <a-menu-item key="localhost">
-          {{ $t('feature.settings.intranet.title') }}
-        </a-menu-item>
-      </a-menu>
-      <div class="settings-detail">
-        <UserInfo v-if="currentSelect[0] === 'userInfo'" />
-        <div v-if="currentSelect[0] === 'normal'">
-          <div class="setting-item">
-            <div class="title">
-              {{ $t('feature.settings.basic.shortcutKey') }}
+  <div class="settings settings-ui">
+    <h1 id="settings-title" class="settings-view-title">
+      {{ $t('feature.settings.title') }}
+    </h1>
+    <div class="settings-tabs" role="tablist" aria-labelledby="settings-title">
+      <button
+        v-for="tab in tabs"
+        :id="`settings-tab-${tab.key}`"
+        :key="tab.key"
+        class="settings-tab"
+        type="button"
+        role="tab"
+        :aria-selected="selectedTab === tab.key"
+        aria-controls="settings-panel"
+        :tabindex="selectedTab === tab.key ? 0 : -1"
+        @click="selectedTab = tab.key"
+        @keydown="moveTab($event, tab.key)"
+      >
+        {{ $t(tab.label) }}
+      </button>
+    </div>
+
+    <div
+      id="settings-panel"
+      class="settings-panel"
+      role="tabpanel"
+      :aria-labelledby="`settings-tab-${selectedTab}`"
+      tabindex="0"
+    >
+      <UserInfo v-if="selectedTab === 'userInfo'" />
+      <template v-else-if="selectedTab === 'normal'">
+        <SettingsSection :title="$t('feature.settings.basic.shortcutKey')">
+          <SettingsRow
+            v-for="item in basicShortcuts"
+            :key="item.key"
+            :label="$t(item.label)"
+            :for-id="`basic-shortcut-${item.key}`"
+            field
+          >
+            <input
+              :id="`basic-shortcut-${item.key}`"
+              class="settings-input"
+              type="text"
+              readonly
+              :value="shortCut[item.key]"
+              aria-describedby="basic-shortcut-hint"
+              @focus="setShortcutRecording(true)"
+              @blur="setShortcutRecording(false)"
+              @keydown="keepRecordingKeys"
+              @keyup="changeShortCut($event, item.key)"
+            />
+          </SettingsRow>
+          <p id="basic-shortcut-hint" class="settings-hint">
+            {{ tipText }} {{ $t('feature.settings.basic.repeatModifier') }}
+          </p>
+          <SettingsRow
+            v-if="isWindows"
+            :label="$t('feature.settings.basic.launcherPresets')"
+          >
+            <a-button @click="resetDefault('Option')">Alt+Space</a-button>
+            <a-button @click="resetDefault('Ctrl')">Ctrl+Space</a-button>
+          </SettingsRow>
+        </SettingsSection>
+
+        <SettingsSection
+          class="launcher-settings"
+          :title="$t('feature.settings.basic.advanced')"
+        >
+          <SettingsRow
+            v-for="item in startupToggles"
+            :key="item.key"
+            :label="$t(item.label)"
+          >
+            <a-switch
+              :aria-label="$t(item.label)"
+              :checked="common[item.key]"
+              @change="(checked) => changeLauncherSetting(item.key, checked)"
+            />
+          </SettingsRow>
+          <SettingsRow
+            :label="$t('feature.settings.basic.detachShortcut')"
+            for-id="detach-shortcut"
+            field
+          >
+            <input
+              id="detach-shortcut"
+              class="settings-input launcher-control shortcut-recorder"
+              type="text"
+              readonly
+              :value="detachShortcutLabel"
+              :title="$t('feature.settings.basic.detachRecord')"
+              :aria-description="$t('feature.settings.basic.detachRecord')"
+              @focus="setShortcutRecording(true)"
+              @blur="setShortcutRecording(false)"
+              @keydown="changeDetachShortcut"
+            />
+          </SettingsRow>
+          <SettingsRow
+            :label="$t('feature.settings.basic.launcherMode')"
+            for-id="launcher-mode"
+            field
+          >
+            <a-select
+              id="launcher-mode"
+              class="launcher-control"
+              dropdown-class-name="settings-dropdown"
+              aria-describedby="launcher-key-hint"
+              :value="common.launcherMode === 'list' ? 'list' : 'icons'"
+              :options="launcherModes"
+              @change="(mode) => changeLauncherSetting('launcherMode', mode)"
+            />
+          </SettingsRow>
+          <p id="launcher-key-hint" class="settings-hint">
+            {{
+              $t('feature.settings.basic.launcherKeys', {
+                keys: isMac ? '⌘1–9' : 'Ctrl+1–9',
+              })
+            }}
+          </p>
+          <SettingsRow :label="$t('feature.settings.basic.springDrag')">
+            <a-switch
+              :aria-label="$t('feature.settings.basic.springDrag')"
+              :checked="common.launcherSpringDrag !== false"
+              @change="
+                (checked) =>
+                  changeLauncherSetting('launcherSpringDrag', checked)
+              "
+            />
+          </SettingsRow>
+          <SettingsRow :label="$t('feature.settings.basic.rememberSearch')">
+            <a-switch
+              :aria-label="$t('feature.settings.basic.rememberSearch')"
+              aria-describedby="search-memory-hint"
+              :checked="common.rememberSearchInput !== false"
+              @change="
+                (checked) =>
+                  changeLauncherSetting('rememberSearchInput', checked)
+              "
+            />
+          </SettingsRow>
+          <SettingsRow
+            :label="$t('feature.settings.basic.searchMemoryAge')"
+            for-id="search-memory-seconds"
+            field
+          >
+            <a-select
+              id="search-memory-seconds"
+              class="launcher-control"
+              dropdown-class-name="settings-dropdown"
+              aria-describedby="search-memory-hint"
+              :disabled="common.rememberSearchInput === false"
+              :value="timeLimitSeconds(common.searchInputMemorySeconds)"
+              :options="timeLimits"
+              @change="
+                (seconds) =>
+                  changeLauncherSetting('searchInputMemorySeconds', seconds)
+              "
+            />
+          </SettingsRow>
+          <p id="search-memory-hint" class="settings-hint">
+            {{ $t('feature.settings.basic.searchMemoryHint') }}
+          </p>
+          <SettingsRow :label="$t('feature.settings.basic.autoPaste')">
+            <a-switch
+              :aria-label="$t('feature.settings.basic.autoPaste')"
+              aria-describedby="clipboard-age-hint"
+              :checked="clipboardTimingAvailable && common.autoPast === true"
+              :disabled="!clipboardTimingAvailable"
+              @change="(checked) => changeLauncherSetting('autoPast', checked)"
+            />
+          </SettingsRow>
+          <SettingsRow
+            :label="$t('feature.settings.basic.clipboardAge')"
+            for-id="clipboard-auto-paste-seconds"
+            field
+          >
+            <a-select
+              id="clipboard-auto-paste-seconds"
+              class="launcher-control"
+              dropdown-class-name="settings-dropdown"
+              aria-describedby="clipboard-age-hint"
+              :disabled="!clipboardTimingAvailable || !common.autoPast"
+              :value="timeLimitSeconds(common.clipboardAutoPasteSeconds)"
+              :options="timeLimits"
+              @change="
+                (seconds) =>
+                  changeLauncherSetting('clipboardAutoPasteSeconds', seconds)
+              "
+            />
+          </SettingsRow>
+          <p id="clipboard-age-hint" class="settings-hint">
+            {{
+              $t(
+                clipboardTimingAvailable
+                  ? 'feature.settings.basic.clipboardAgeHint'
+                  : 'feature.settings.basic.clipboardAgeUnavailable'
+              )
+            }}
+          </p>
+          <SettingsRow :label="$t('feature.settings.basic.spaceExec')">
+            <a-switch
+              :aria-label="$t('feature.settings.basic.spaceExec')"
+              :checked="common.space"
+              @change="(checked) => changeLauncherSetting('space', checked)"
+            />
+          </SettingsRow>
+        </SettingsSection>
+
+        <SettingsSection :title="$t('feature.settings.basic.theme')">
+          <SettingsRow :label="$t('feature.settings.basic.darkMode')">
+            <a-switch
+              :aria-label="$t('feature.settings.basic.darkMode')"
+              :checked="common.darkMode"
+              @change="(checked) => changeLauncherSetting('darkMode', checked)"
+            />
+          </SettingsRow>
+        </SettingsSection>
+        <SettingsSection :title="$t('feature.settings.basic.language')">
+          <SettingsRow
+            :label="$t('feature.settings.basic.changeLang')"
+            for-id="settings-language"
+            field
+          >
+            <a-select
+              id="settings-language"
+              dropdown-class-name="settings-dropdown"
+              :value="common.lang"
+              :options="languages"
+              @change="changeLanguage"
+            />
+          </SettingsRow>
+        </SettingsSection>
+      </template>
+
+      <LocalStart v-else-if="selectedTab === 'localstart'" />
+      <template v-else-if="selectedTab === 'global'">
+        <SettingsSection :title="$t('feature.settings.global.title')">
+          <div v-if="global.length" class="shortcut-list">
+            <div class="shortcut-columns settings-help" aria-hidden="true">
+              <span>{{ $t('feature.settings.global.shortcutKey') }}</span>
+              <span>{{ $t('feature.settings.global.funtionKey') }}</span>
             </div>
-            <div class="settings-item-li">
-              <div class="label">
-                {{ $t('feature.settings.basic.showOrHiddle') }}
-              </div>
-              <a-tooltip placement="top" trigger="click">
-                <template #title>
-                  <span>{{ tipText }}</span>
-                  <template v-if="isWindows">
-                    <br />
-                    <span
-                      style="cursor: pointer; text-decoration: underline"
-                      @click="resetDefault('Alt')"
-                    >
-                    Alt+Space
-                  </span>
-                    <span
-                      style="
-                      cursor: pointer;
-                      margin-left: 8px;
-                      text-decoration: underline;
-                    "
-                      @click="resetDefault('Ctrl')"
-                    >
-                    Ctrl+Space
-                  </span>
-                  </template>
-                </template>
-                <div
-                  class="value"
-                  tabIndex="-1"
-                  @keyup="(e) => changeShortCut(e, 'showAndHidden')"
-                >
-                  {{ shortCut.showAndHidden }}
-                </div>
-              </a-tooltip>
-            </div>
-            <div class="settings-item-li">
-              <div class="label">
-                {{ $t('feature.settings.basic.screenCapture') }}
-              </div>
-              <a-tooltip placement="top" trigger="click">
-                <template #title>
-                  <span>{{ tipText }}</span>
-                </template>
-                <div
-                  class="value"
-                  tabIndex="-1"
-                  @keyup="(e) => changeShortCut(e, 'capture')"
-                >
-                  {{ shortCut.capture }}
-                </div>
-              </a-tooltip>
-            </div>
-          </div>
-          <div class="setting-item">
-            <div class="title">{{ $t('feature.settings.basic.common') }}</div>
-            <div class="settings-item-li">
-              <div class="label">
-                {{ $t('feature.settings.basic.autoPaste') }}
-              </div>
-              <a-switch
-                v-model:checked="common.autoPast"
-                :checked-children="$t('feature.settings.basic.on')"
-                :un-checked-children="$t('feature.settings.basic.off')"
-              ></a-switch>
-            </div>
-            <div class="settings-item-li">
-              <div class="label">{{ $t('feature.settings.basic.autoBoot') }}</div>
-              <a-switch
-                v-model:checked="common.start"
-                :checked-children="$t('feature.settings.basic.on')"
-                :un-checked-children="$t('feature.settings.basic.off')"
-              ></a-switch>
-            </div>
-            <div class="settings-item-li">
-              <div class="label">
-                {{ $t('feature.settings.basic.spaceExec') }}
-              </div>
-              <a-switch
-                v-model:checked="common.space"
-                :checked-children="$t('feature.settings.basic.on')"
-                :un-checked-children="$t('feature.settings.basic.off')"
-              ></a-switch>
-            </div>
-            <div class="settings-item-li">
-              <div class="label">
-                {{ $t('feature.settings.basic.history') }}
-              </div>
-              <a-switch
-                v-model:checked="common.history"
-                :checked-children="$t('feature.settings.basic.on')"
-                :un-checked-children="$t('feature.settings.basic.off')"
-              ></a-switch>
-            </div>
-          </div>
-          <div class="setting-item">
-            <div class="title">{{ $t('feature.settings.basic.theme') }}</div>
-            <div class="settings-item-li">
-              <div class="label">{{ $t('feature.settings.basic.darkMode') }}</div>
-              <a-switch
-                v-model:checked="common.darkMode"
-                :checked-children="$t('feature.settings.basic.on')"
-                :un-checked-children="$t('feature.settings.basic.off')"
-              ></a-switch>
-            </div>
-          </div>
-          <div class="setting-item">
-            <div class="title">{{ $t('feature.settings.basic.language') }}</div>
-            <div class="settings-item-li">
-              <div class="label">
-                {{ $t('feature.settings.basic.changeLang') }}
-              </div>
-              <a-select
-                v-model:value="state.common.lang"
-                label-in-value
-                style="width: 240px"
-                :options="options"
-                @change="changeLanguage"
-              ></a-select>
-            </div>
-          </div>
-        </div>
-        <div v-if="currentSelect[0] === 'global'">
-          <a-collapse>
-            <a-collapse-panel
-              key="1"
-              :header="$t('feature.settings.global.instructions')"
+            <div
+              v-for="(item, index) in global"
+              :key="index"
+              class="shortcut-columns shortcut-binding"
             >
-              <div>
-                {{ $t('feature.settings.global.tips') }}
-              </div>
-              <h3 style="margin-top: 10px">
-                {{ $t('feature.settings.global.example') }}
-              </h3>
-              <a-divider style="margin: 5px 0" />
-              <a-list item-layout="horizontal" :data-source="examples">
-                <template #renderItem="{ item }">
-                  <a-list-item>
-                    <a-list-item-meta :description="item.desc">
-                      <template #title>
-                        <div>{{ item.title }}</div>
-                      </template>
-                    </a-list-item-meta>
-                  </a-list-item>
-                </template>
-              </a-list>
-            </a-collapse-panel>
-          </a-collapse>
-          <div class="feature-container">
-            <div class="keywords item">
-              <div>{{ $t('feature.settings.global.shortcutKey') }}</div>
-              <template :key="index" v-for="(item, index) in global">
-                <a-tooltip placement="top" trigger="click">
-                  <template #title>
-                    <span>{{ tipText }}</span>
-                  </template>
-                  <div
-                    class="value"
-                    tabIndex="2"
-                    @keyup="(e) => changeGlobalKey(e, index)"
-                  >
-                    {{ item.key }}
-                    <MinusCircleOutlined
-                      @click.stop="deleteGlobalKey(e, index)"
-                    />
-                  </div>
-                </a-tooltip>
-              </template>
-            </div>
-            <div class="short-cut item">
-              <div>{{ $t('feature.settings.global.funtionKey') }}</div>
-              <template v-for="(item, index) in global" :key="index">
-                <a-input
-                  :value="item.value"
-                  class="value"
-                  allowClear
-                  :disabled="!item.key"
-                  @change="(e) => changeGlobalValue(index, e.target.value)"
-                />
-              </template>
+              <input
+                class="settings-input"
+                type="text"
+                readonly
+                :value="item.key"
+                :placeholder="$t('feature.settings.global.record')"
+                :title="item.key || tipText"
+                :aria-label="
+                  $t('feature.settings.global.bindingKey', { count: index + 1 })
+                "
+                aria-describedby="global-shortcut-hint"
+                @focus="setShortcutRecording(true)"
+                @blur="setShortcutRecording(false)"
+                @keydown="keepRecordingKeys"
+                @keyup="changeGlobalKey($event, index)"
+              />
+              <a-input
+                :value="item.value"
+                :aria-label="
+                  $t('feature.settings.global.bindingValue', {
+                    count: index + 1,
+                  })
+                "
+                :disabled="!item.key"
+                allow-clear
+                @change="
+                  (event) => changeGlobalValue(index, event.target.value)
+                "
+              />
+              <a-button
+                type="text"
+                danger
+                :aria-label="
+                  $t('feature.settings.global.removeBinding', {
+                    count: index + 1,
+                  })
+                "
+                :title="$t('feature.settings.actions.remove')"
+                @click="deleteGlobalKey(index)"
+              >
+                <template #icon><DeleteOutlined aria-hidden="true" /></template>
+              </a-button>
             </div>
           </div>
-          <div @click="addConfig" class="add-global">
-            <PlusCircleOutlined />
-            {{ $t('feature.settings.global.addShortcutKey') }}
+          <p v-else class="settings-help settings-empty">
+            {{ $t('feature.settings.global.empty') }}
+          </p>
+          <p
+            v-show="global.length"
+            id="global-shortcut-hint"
+            class="settings-hint"
+          >
+            {{ tipText }}
+          </p>
+          <div class="settings-actions settings-actions-start">
+            <a-button @click="addConfig">
+              <template #icon><PlusOutlined aria-hidden="true" /></template>
+              {{ $t('feature.settings.global.addShortcutKey') }}
+            </a-button>
           </div>
-        </div>
-        <Localhost v-if="currentSelect[0] === 'localhost'" />
-        <LocalStart v-if="currentSelect[0] === 'localstart'" />
-        <DataBase v-if="currentSelect[0] === 'database'" />
-      </div>
+          <details class="shortcut-instructions">
+            <summary>{{ $t('feature.settings.global.instructions') }}</summary>
+            <p class="settings-help">
+              {{ $t('feature.settings.global.tips') }}
+            </p>
+            <dl>
+              <template v-for="example in examples" :key="example.title">
+                <dt>{{ $t(example.title) }}</dt>
+                <dd class="settings-help">{{ $t(example.description) }}</dd>
+              </template>
+            </dl>
+          </details>
+        </SettingsSection>
+      </template>
+      <DataBase v-else-if="selectedTab === 'database'" />
+      <Localhost v-else-if="selectedTab === 'localhost'" />
     </div>
   </div>
 </template>
 
 <script setup>
-import {
-  ToolOutlined,
-  LaptopOutlined,
-  DatabaseOutlined,
-  MinusCircleOutlined,
-  PlusCircleOutlined,
-  UserOutlined,
-  FolderOpenOutlined,
-  SafetyOutlined,
-} from '@ant-design/icons-vue';
+import { DeleteOutlined, PlusOutlined } from '@ant-design/icons-vue';
 import debounce from 'lodash.debounce';
-import { ref, reactive, watch, toRefs, computed } from 'vue';
-import keycodes from './keycode';
-import Localhost from './localhost.vue';
-import UserInfo from './user-info';
-import LocalStart from './local-start';
-import DataBase from './database';
+import { computed, onBeforeUnmount, reactive, ref, toRefs, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import localConfig from '@/confOp';
+import {
+  DEFAULT_DETACH_SHORTCUT,
+  getDetachShortcut,
+  recordDetachShortcut,
+} from '../../../../src/common/utils/launcherShortcuts';
+import {
+  LAUNCHER_TIME_LIMITS,
+  timeLimitSeconds,
+} from '../../../../src/common/utils/launcherMemory';
+import SettingsSection from './SettingsSection.vue';
+import SettingsRow from './SettingsRow.vue';
+import Localhost from './localhost.vue';
+import UserInfo from './user-info.vue';
+import LocalStart from './local-start.vue';
+import DataBase from './database.vue';
+import keycodes from './keycode';
 
 const { locale, t } = useI18n();
-
 const { ipcRenderer } = window.require('electron');
+const tabs = [
+  { key: 'userInfo', label: 'feature.settings.account.accountInfo' },
+  { key: 'normal', label: 'feature.settings.basic.title' },
+  { key: 'localstart', label: 'feature.settings.localstart.title' },
+  { key: 'global', label: 'feature.settings.global.title' },
+  { key: 'database', label: 'feature.settings.database.title' },
+  { key: 'localhost', label: 'feature.settings.intranet.title' },
+];
+const selectedTab = ref(tabs[0].key);
+const moveTab = (event, key) => {
+  const index = tabs.findIndex((tab) => tab.key === key);
+  const last = tabs.length - 1;
+  const next = {
+    ArrowLeft: index > 0 ? index - 1 : last,
+    ArrowRight: index < last ? index + 1 : 0,
+    Home: 0,
+    End: last,
+  }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  selectedTab.value = tabs[next].key;
+  event.currentTarget.parentElement
+    .querySelector(`#settings-tab-${selectedTab.value}`)
+    ?.focus();
+};
 
+const isWindows = window.rubick.isWindows();
+const isMac = window.rubick.isMacOs();
+const clipboardTimingAvailable = isMac || isWindows;
+const startupToggles = [
+  { key: 'start', label: 'feature.settings.basic.autoBoot' },
+  { key: 'history', label: 'feature.settings.basic.history' },
+];
+const basicShortcuts = [
+  { key: 'showAndHidden', label: 'feature.settings.basic.showOrHiddle' },
+  { key: 'capture', label: 'feature.settings.basic.screenCapture' },
+];
 const examples = [
   {
-    title: t('feature.settings.global.example1'),
-    desc: t('feature.settings.global.tips1'),
+    title: 'feature.settings.global.example1',
+    description: 'feature.settings.global.tips1',
   },
   {
-    title: t('feature.settings.global.example2'),
-    desc: t('feature.settings.global.tips2'),
+    title: 'feature.settings.global.example2',
+    description: 'feature.settings.global.tips2',
   },
 ];
+const timeLimits = computed(() =>
+  LAUNCHER_TIME_LIMITS.map((value) => ({
+    value,
+    label:
+      value < 60
+        ? t('feature.settings.basic.durationSeconds', { count: value })
+        : t('feature.settings.basic.durationMinutes', { count: value / 60 }),
+  }))
+);
+const launcherModes = computed(() => [
+  { value: 'icons', label: t('feature.settings.basic.iconMode') },
+  { value: 'list', label: t('feature.settings.basic.listMode') },
+]);
+const languages = computed(() => [
+  { value: 'zh-CN', label: t('feature.settings.basic.cn') },
+  { value: 'en-US', label: t('feature.settings.basic.en') },
+]);
+const tipText = computed(() =>
+  t('feature.settings.global.addShortcutKeyTips', {
+    optionKeyName: isMac ? 'Option / Command' : 'Alt',
+  })
+);
 
+const { perf, global: bindings } = localConfig.getConfig();
 const state = reactive({
-  shortCut: {},
-  common: {},
-  local: {},
-  global: [],
-  custom: {},
+  shortCut: perf.shortCut,
+  common: perf.common,
+  global: bindings || [],
 });
-
-// 添加lastKeyPressTime变量来跟踪按键时间
-const lastKeyPressTime = ref(0);
-const DOUBLE_CLICK_THRESHOLD = 300; // 双击时间阈值（毫秒）
-
-const isWindows = window?.rubick?.isWindows();
-const tipText = computed(() => {
-  const optionKeyName = isWindows ? 'Alt' : 'Option、Command';
-  return t('feature.settings.global.addShortcutKeyTips', {
-    optionKeyName: optionKeyName,
-  }) + `此外你也可以双击修饰键如（Ctrl+Ctrl）`;
-});
-
-const currentSelect = ref(['userInfo']);
-
-const { perf, global: defaultGlobal } = localConfig.getConfig();
-
-state.shortCut = perf.shortCut;
-state.custom = perf.custom;
-state.common = perf.common;
-state.local = perf.local;
-state.global = defaultGlobal;
+const { shortCut, common, global } = toRefs(state);
+const detachShortcutLabel = computed(() =>
+  getDetachShortcut(state.shortCut.separate)
+    .replace('CommandOrControl', isMac ? 'Command' : 'Ctrl')
+    .replace('Control', 'Ctrl')
+);
 
 const setConfig = debounce(() => {
-  const { perf } = localConfig.getConfig();
+  const { perf: latest } = localConfig.getConfig();
   localConfig.setConfig(
     JSON.parse(
       JSON.stringify({
-        perf: {
-          ...perf,
-          shortCut: state.shortCut,
-          common: state.common,
-          local: state.local,
-        },
+        perf: { ...latest, shortCut: state.shortCut, common: state.common },
         global: state.global,
       })
     )
   );
   ipcRenderer.send('re-register');
 }, 500);
+watch(state, setConfig, { flush: 'sync' });
 
-watch(state, setConfig);
-
-const changeShortCut = (e, key) => {
-  let compose = '';
-  const currentTime = Date.now();
-  const isDoubleClick = currentTime - lastKeyPressTime.value < DOUBLE_CLICK_THRESHOLD;
-  lastKeyPressTime.value = currentTime;
-
-  // 处理 F1-F12 功能键
-  if (e.keyCode >= 112 && e.keyCode <= 123) {
-    state.shortCut[key] = keycodes[e.keyCode].toUpperCase();
-    return;
-  }
-
-  // 处理双击功能键的情况
-  if (isDoubleClick) {
-    if (e.keyCode === 17) { // Ctrl
-      state.shortCut[key] = 'Ctrl+Ctrl';
-      return;
-    }
-    if (e.keyCode === 18) { // Alt
-      state.shortCut[key] = 'Option+Option';
-      return;
-    }
-    if (e.keyCode === 16) { // Shift
-      state.shortCut[key] = 'Shift+Shift';
-      return;
-    }
-    if (e.keyCode === 93) { // Command
-      state.shortCut[key] = 'Command+Command';
-      return;
-    }
-  }
-
-  // 处理功能键+普通键的组合
-  let hasModifierKey = false;
-  
-  if (e.ctrlKey && e.keyCode !== 17) {
-    compose += '+Ctrl';
-    hasModifierKey = true;
-  }
-  if (e.shiftKey && e.keyCode !== 16) {
-    compose += '+Shift';
-    hasModifierKey = true;
-  }
-  if (e.altKey && e.keyCode !== 18) {
-    compose += '+Option';
-    hasModifierKey = true;
-  }
-  if (e.metaKey && e.keyCode !== 93) {
-    compose += '+Command';
-    hasModifierKey = true;
-  }
-
-  // 只有当有修饰键时才添加普通键
-  if (hasModifierKey) {
-    compose += '+' + keycodes[e.keyCode].toUpperCase();
-    compose = compose.substring(1);
-    state.shortCut[key] = compose;
-  } else {
-    // 不做处理
-  }
+const changeLauncherSetting = (key, value) => {
+  state.common[key] = value;
+  setConfig.flush();
 };
+const changeLanguage = (lang) => {
+  locale.value = lang;
+  changeLauncherSetting('lang', lang);
+};
+const setShortcutRecording = (active) =>
+  ipcRenderer.send('launcher:record-detach-shortcut', active);
+watch(selectedTab, () => setShortcutRecording(false));
+onBeforeUnmount(() => {
+  setShortcutRecording(false);
+  setConfig.flush();
+});
 
-const changeGlobalKey = (e, index) => {
-  let compose = '';
-  // 添加是否包含功能键的判断
-  let incluFuncKeys = false;
-  if (e.ctrlKey && e.keyCode !== 17) {
-    compose += '+Ctrl';
-    incluFuncKeys = true;
-  }
-  if (e.shiftKey && e.keyCode !== 16) {
-    compose += '+Shift';
-    incluFuncKeys = true;
-  }
-  if (e.altKey && e.keyCode !== 18) {
-    compose += '+Option';
-    incluFuncKeys = true;
-  }
-  if (e.metaKey && e.keyCode !== 93) {
-    compose += '+Command';
-    incluFuncKeys = true;
-  }
-  compose += '+' + keycodes[e.keyCode].toUpperCase();
-  compose = compose.substring(1);
-  if (
-    incluFuncKeys &&
-    e.keyCode !== 16 &&
-    e.keyCode !== 17 &&
-    e.keyCode !== 18 &&
-    e.keyCode !== 93
+const changeDetachShortcut = (event) => {
+  if (event.isComposing || event.repeat) return;
+  const shortcut =
+    event.key === 'Backspace'
+      ? DEFAULT_DETACH_SHORTCUT
+      : recordDetachShortcut(event);
+  if (!shortcut) return;
+  event.preventDefault();
+  state.shortCut.separate = shortcut;
+  setConfig.flush();
+};
+const keepRecordingKeys = (event) => {
+  if (!event.isComposing && !['Tab', 'Escape'].includes(event.key))
+    event.preventDefault();
+};
+const modifierKeys = {
+  17: 'Ctrl',
+  18: 'Option',
+  16: 'Shift',
+  91: 'Command',
+  93: 'Command',
+};
+const functionKey = (keyCode) => keyCode >= 112 && keyCode <= 123;
+const pressedModifiers = (event) =>
+  [
+    event.ctrlKey && event.keyCode !== 17 && 'Ctrl',
+    event.shiftKey && event.keyCode !== 16 && 'Shift',
+    event.altKey && event.keyCode !== 18 && 'Option',
+    event.metaKey && ![91, 93].includes(event.keyCode) && 'Command',
+  ].filter(Boolean);
+const shortcutKey = (event) =>
+  !event.isComposing && !['Tab', 'Escape'].includes(event.key)
+    ? keycodes[event.keyCode]?.toUpperCase()
+    : undefined;
+let lastPress;
+const changeShortCut = (event, target) => {
+  const key = shortcutKey(event);
+  const { keyCode } = event;
+  const modifier = modifierKeys[keyCode];
+  const now = Date.now();
+  if (key && functionKey(keyCode)) state.shortCut[target] = key;
+  else if (
+    modifier &&
+    lastPress?.modifier === modifier &&
+    lastPress.target === target &&
+    now - lastPress.time < 300
   ) {
-    state.global[index].key = compose;
-  } else {
-    // 不做处理
+    state.shortCut[target] = `${modifier}+${modifier}`;
+  } else if (key) {
+    const modifiers = pressedModifiers(event);
+    if (modifiers.length)
+      state.shortCut[target] = [...modifiers, key].join('+');
   }
-  // f1 - f12
-  if (!incluFuncKeys && e.keyCode >= 112 && e.keyCode <= 123) {
-    compose = keycodes[e.keyCode].toUpperCase();
-    state.global[index].key = compose;
-  }
+  lastPress = { modifier, target, time: now };
 };
-
-const resetDefault = (key) => {
-  switch (key) {
-    case 'Alt':
-      state.shortCut['showAndHidden'] = 'Option+SPACE';
-      // copyValue.value = "Option+SPACE";
-      break;
-    case 'Ctrl':
-      state.shortCut['showAndHidden'] = 'Ctrl+SPACE';
-      // copyValue.value = "Ctrl+SPACE";
-      break;
-    default:
-      break;
-  }
-  setConfig();
+const changeGlobalKey = (event, index) => {
+  const key = shortcutKey(event);
+  if (!key || modifierKeys[event.keyCode]) return;
+  const modifiers = pressedModifiers(event);
+  if (modifiers.length || functionKey(event.keyCode))
+    state.global[index].key = [...modifiers, key].join('+');
 };
-
+const resetDefault = (modifier) => {
+  state.shortCut.showAndHidden = `${modifier}+SPACE`;
+  setConfig.flush();
+};
 const changeGlobalValue = (index, value) => {
   state.global[index].value = value;
 };
-
-const deleteGlobalKey = (e, index) => {
+const deleteGlobalKey = (index) => {
   state.global.splice(index, 1);
-  // delete state.global[index];
 };
-
-const addConfig = () => {
-  state.global.push({
-    key: '',
-    value: '',
-  });
-};
-
-const { shortCut, common, local, global } = toRefs(state);
-
-const options = ref([
-  {
-    value: 'zh-CN',
-    label: t('feature.settings.basic.cn'),
-  },
-  {
-    value: 'en-US',
-    label: t('feature.settings.basic.en'),
-  },
-]);
-
-const changeLanguage = (value) => {
-  state.common.lang = value.key;
-  locale.value = value.key;
-};
+const addConfig = () => state.global.push({ key: '', value: '' });
 </script>
 
-<style lang="less">
-@import '~@/assets/common.less';
+<style lang="less" src="./settings.less"></style>
 
-.settings {
-  box-sizing: border-box;
-  width: 100%;
-  overflow-x: hidden;
-  background: var(--color-body-bg2);
-  height: calc(~'100vh - 34px');
-  .ant-menu-horizontal {
-    border-bottom: 1px solid var(--color-border-light);
-  }
-  .view-title {
-    font-size: 16px;
-    font-weight: 500;
-    margin-bottom: 16px;
-    color: var(--color-text-primary);
-  }
-  .view-container {
-    border-radius: 8px;
-    background: var(--color-body-bg);
-    overflow: auto;
-    height: calc(~'100vh - 84px');
-  }
-  .ant-menu {
-    background: var(--color-body-bg) !important;
-    color: var(--color-text-content) !important;
-  }
-
-  .settings-detail {
-    padding: 20px;
-    box-sizing: border-box;
-    flex: 1;
-    overflow: auto;
-    background: var(--color-body-bg);
-
-    .setting-item {
-      margin-bottom: 20px;
-
-      .ant-form-item {
-        margin-bottom: 0;
-      }
-
-      .title {
-        color: var(--ant-primary-color);
-        font-size: 14px;
-        margin-bottom: 10px;
-      }
-
-      .settings-item-li {
-        padding-left: 20px;
-        display: flex;
-        width: 100%;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: 10px;
-
-        .label {
-          color: var(--color-text-content);
-        }
-
-        .value {
-          width: 300px;
-          cursor: pointer;
-          text-align: center;
-          border: 1px solid var(--color-border-light);
-          color: var(--ant-primary-color);
-          font-size: 14px;
-          height: 24px;
-          font-weight: lighter;
-          background: var(--color-input-hover);
-          .ant-input {
-            text-align: center;
-            color: var(--ant-primary-color);
-            font-size: 14px;
-            font-weight: lighter;
-            background: var(--color-input-hover);
-          }
-        }
-
-        .ant-switch {
-          &:not(.ant-switch-checked) {
-            background: var(--color-list-hover);
-          }
-        }
-        .ant-select-selector {
-          background: var(--color-input-hover) !important;
-          color: var(--color-text-content);
-        }
-        .ant-input-password-icon, .ant-select-arrow {
-          color: var(--color-action-color);
-        }
-      }
-    }
-  }
-
-  .feature-container {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-top: 10px;
-    font-size: 14px;
-
-    .item {
-      flex: 1;
-      color: var(--color-text-content);
-    }
-
-    .short-cut {
-      margin-left: 20px;
-    }
-
-    .value {
-      cursor: pointer;
-      text-align: center;
-      border: 1px solid var(--color-border-light);
-      color: var(--ant-primary-color);
-      font-size: 14px;
-      height: 24px;
-      font-weight: lighter;
-      margin-top: 10px;
-      position: relative;
-      background: var(--color-input-hover);
-
-      .ant-input {
-        color: var(--ant-primary-color);
-        font-weight: lighter;
-        background: none;
-      }
-
-      .anticon {
-        color: var(--color-text-desc);
-      }
-
-      &.ant-input-affix-wrapper {
-        display: flex;
-      }
-
-      &:hover {
-        .anticon {
-          display: block;
-          color: var(--color-text-content);
-        }
-      }
-
-      .anticon {
-        position: absolute;
-        display: none;
-        right: 4px;
-        top: 50%;
-        transform: translateY(-50%);
-      }
-    }
-  }
-
-  .add-global {
-    color: var(--ant-primary-color);
-    margin-top: 20px;
-    width: 100%;
-    text-align: center;
-    cursor: pointer;
-  }
-
-  .ant-collapse {
-    background: var(--color-input-hover);
-    .ant-collapse-content {
-      background: var(--color-input-hover);
-      color: var(--color-text-content);
-    }
-
-    h3,
-    .ant-collapse-header,
-    .ant-list-item-meta-title {
-      color: var(--color-text-primary);
-    }
-
-    .ant-list-item-meta-description {
-      color: var(--color-text-desc);
-    }
-  }
+<style scoped>
+.shortcut-list {
+  display: grid;
+  gap: 6px;
+}
+.shortcut-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) 32px;
+  align-items: center;
+  gap: 8px;
+  max-width: none;
+}
+.shortcut-binding .ant-btn {
+  padding-inline: 0;
+}
+.shortcut-instructions {
+  padding-block: 8px;
+  color: var(--color-text-content);
+}
+.shortcut-instructions summary {
+  width: fit-content;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+.shortcut-instructions dl {
+  margin: 10px 0 0;
+}
+.shortcut-instructions dd {
+  margin: 2px 0 8px;
 }
 </style>

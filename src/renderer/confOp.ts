@@ -1,7 +1,9 @@
+import { shallowRef } from 'vue';
+
 const LOCAL_CONFIG_KEY = 'rubick-local-config';
 
 const localConfig = {
-  getConfig(): Promise<any> {
+  getConfig() {
     const data: any = window.rubick.db.get(LOCAL_CONFIG_KEY) || {};
     return data.data;
   },
@@ -17,6 +19,11 @@ const localConfig = {
       },
     });
   },
+};
+
+export const launcherConfig = shallowRef(localConfig.getConfig());
+export const refreshLauncherConfig = () => {
+  launcherConfig.value = localConfig.getConfig();
 };
 
 export default localConfig;

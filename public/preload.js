@@ -3,7 +3,7 @@
  * 插件数据仍由 Rubick 管理，未实现的 uTools 接口不会自动补齐。
  */
 const { ipcRenderer, shell } = require('electron');
-const { BrowserWindow, nativeTheme, screen, app } = require('@electron/remote');
+const { BrowserWindow, nativeTheme, screen, app, getCurrentWebContents } = require('@electron/remote');
 const os = require('os');
 const path = require('path');
 
@@ -258,5 +258,93 @@ window.rubick = {
   },
 };
 
-// 让使用 uTools 命名的插件复用 Rubick 已实现的宿主接口和生命周期回调。
-window.utools = window.rubick;
+// Use a separate facade where uTools differs from the Rubick API.
+const compatibilityHook = (name) => (callback) => {
+  if (typeof callback === 'function') window.rubick.hooks[name] = callback;
+};
+const createUtoolsChild = (url, options, callback) => {
+  if (typeof options === 'function') {
+    callback = options;
+    options = {};
+  }
+  const id = ipcSendSync('createUtoolsBrowserWindow', { url, options });
+  if (!id) return window.rubick.createBrowserWindow(url, options || {}, callback);
+  const win = BrowserWindow.fromId(id);
+  if (win && typeof callback === 'function') win.webContents.once('dom-ready', callback);
+  return win;
+};
+const dbRequest = (method, data) => ipcRenderer.invoke('utools:db', { method, data });
+const pickScreenColor = async (callback) => {
+  if (typeof callback !== 'function' || typeof window.EyeDropper !== 'function') return;
+  const color = await new window.EyeDropper().open().catch(() => null);
+  if (color) {
+    const hex = color.sRGBHex;
+    callback({ hex, rgb: hex.slice(1).match(/../g).map((part) => parseInt(part, 16)) });
+  }
+};
+// Only ordinary navigation is supported; this is not the uBrowser automation engine.
+const externalBrowser = () => {
+  let url;
+  const chain = {
+    goto(value) { url = value; return chain; },
+    show() { return chain; },
+    async run() {
+      if (!ipcSendSync('utoolsOpenWebPage', { url })) throw new Error('仅支持打开 HTTP 或 HTTPS 网页');
+      return [];
+    },
+  };
+  return chain;
+};
+window.utools = {
+  ...window.rubick,
+  db: {
+    ...window.rubick.db,
+    promises: {
+      get: (id) => dbRequest('dbGet', { id }),
+      put: (data) => dbRequest('dbPut', { data }),
+      remove: (doc) => dbRequest('dbRemove', { doc }),
+      bulkDocs: (docs) => dbRequest('dbBulkDocs', { docs }),
+      allDocs: (key) => dbRequest('dbAllDocs', { key }),
+      postAttachment: (docId, attachment, type) => dbRequest('dbPostAttachment', { docId, attachment, type }),
+      getAttachment: (docId) => dbRequest('dbGetAttachment', { docId }),
+      getAttachmentType: (docId) => dbRequest('dbGetAttachmentType', { docId }),
+    },
+    replicateStateFromCloud: () => false,
+  },
+  getUser: () => null,
+  fetchUserServerTemporaryToken: async () => { throw new Error('Rubick 不提供 uTools 账号服务'); },
+  allAiModels: async () => [],
+  ai: async () => { throw new Error('Rubick 不提供 uTools AI 服务'); },
+  get ubrowser() { return externalBrowser(); },
+  getIdleUBrowsers: () => [],
+  isMacOS: window.rubick.isMacOs,
+  isDarkColors: () => window.rubick.theme === 'dark' || nativeTheme.shouldUseDarkColors,
+  isDev: () => false,
+  getAppVersion: () => ipcSendSync('utoolsApiVersion') || app.getVersion(),
+  getPath: (name) => ipcSendSync('utoolsGetPath', { name }),
+  getFileIcon: (path) => ipcSendSync('utoolsGetFileIcon', { path }),
+  getFeatures: (codes) => ipcSendSync('utoolsGetFeatures', { codes }),
+  screenColorPick: pickScreenColor,
+  startDrag: (file) => ipcSend('utoolsStartDrag', { file }),
+  hideMainWindowPasteText: (text) => ipcSendSync('utoolsHideMainWindowPasteText', { text }),
+  redirect: (label, payload) => ipcSendSync('utoolsRedirect', { label, payload }),
+  sendToParent: (channel, ...args) => ipcSendSync('utoolsSendToParent', { channel, args }),
+  getAppName: () => app.getName(),
+  getNativeId: window.rubick.getLocalId,
+  getWindowType: () => ipcSendSync('utoolsWindowType'),
+  setExpendHeight: (height) => ipcSendSync('setUtoolsExpandHeight', height),
+  setExpandHeight: (height) => ipcSendSync('setUtoolsExpandHeight', height),
+  setSubInput(callback, placeholder = '', focus = true) {
+    window.rubick.setSubInput(callback, placeholder, focus);
+    if (focus) ipcSendSync('subInputFocus');
+  },
+  subInputFocus: () => ipcSendSync('subInputFocus'),
+  outPlugin: (kill = false) => ipcSend('utoolsOutPlugin', { kill }),
+  onPluginDetach: compatibilityHook('onPluginDetach'),
+  // Registration is safe for plugins that use these as optional hooks. uTools sync and suggestions are not emulated.
+  onDbPull: compatibilityHook('onDbPull'),
+  onMainPush: compatibilityHook('onMainPush'),
+  createBrowserWindow: createUtoolsChild,
+  findInPage: (text, options) => getCurrentWebContents().findInPage(text, options),
+  stopFindInPage: (action = 'clearSelection') => getCurrentWebContents().stopFindInPage(action),
+};

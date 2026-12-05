@@ -1,320 +1,347 @@
 <template>
-  <div class="export-header">
-    <a-button @click="exportData" size="small" type="primary" style="margin-right: 10px;">
-      导出数据
-      <template #icon>
-        <ExportOutlined />
-      </template>
-    </a-button>
-    <a-button @click="importData" danger size="small" style="margin-right: 10px; background-color: var(--color-input-hover)">
-      导入数据
-      <template #icon>
-        <ImportOutlined />
-      </template>
-    </a-button>
-    <a-button type="link" size="small" @click="showSetting = true">
-      <template #icon>
-        <SettingOutlined />
-      </template>
-    </a-button>
-  </div>
-  <a-list item-layout="horizontal" :data-source="dataPlugins">
-    <template #renderItem="{ item }">
-      <a-list-item>
-        <template #actions>
-          <a v-if="!item.plugin?.isdownload && !item.plugin?.isloading" key="list-loadmore-edit"
-             @click="() => downloadPlugin(item.plugin)">
-            <CloudDownloadOutlined style="font-size: 18px;"/>
-          </a>
-          <a v-if="item.plugin?.isloading" key="list-loadmore-edit">
-            <LoadingOutlined style="font-size: 18px;"/>
-          </a>
-          <a key="list-loadmore-edit" @click="() => showKeys(item)">
-            <DatabaseOutlined style="font-size: 18px;"/>
-          </a>
-        </template>
-        <a-list-item-meta>
-          <template #title>
-            <div style="color: var(--color-text-content)">
-              <span>{{ item.plugin?.pluginName }}</span>
-            </div>
-          </template>
-          <template #avatar>
-            <a-avatar shape="square" :src="item.plugin?.logo"/>
-          </template>
-          <template #description>
-            <div style="color: var(--color-text-desc)">
-              <span>{{ item.keys.length }} 份文档</span>
-            </div>
-          </template>
-        </a-list-item-meta>
-      </a-list-item>
-    </template>
-  </a-list>
+  <SettingsSection :title="$t('feature.settings.database.backup')">
+    <SettingsRow
+      :label="$t('feature.settings.database.account')"
+      :description="
+        configured
+          ? $t(`feature.settings.database.provider.${savedAccount.suport}`)
+          : $t('feature.settings.database.notConfigured')
+      "
+    >
+      <a-button @click="openSettings">
+        {{ $t('feature.settings.database.configure') }}
+      </a-button>
+    </SettingsRow>
+    <SettingsRow
+      :label="$t('feature.settings.database.exportTitle')"
+      :description="$t('feature.settings.database.exportHint')"
+    >
+      <a-button @click="exportData">
+        <template #icon><ExportOutlined aria-hidden="true" /></template>
+        {{ $t('feature.settings.database.exportAction') }}
+      </a-button>
+    </SettingsRow>
+    <SettingsRow
+      :label="$t('feature.settings.database.importTitle')"
+      :description="$t('feature.settings.database.importHint')"
+    >
+      <a-button danger @click="requestImport">
+        <template #icon><ImportOutlined aria-hidden="true" /></template>
+        {{ $t('feature.settings.database.importAction') }}
+      </a-button>
+    </SettingsRow>
+  </SettingsSection>
+
+  <SettingsSection :title="$t('feature.settings.database.documents')">
+    <p v-if="!dataPlugins.length" class="settings-help settings-empty">
+      {{ $t('feature.settings.database.empty') }}
+    </p>
+    <div v-else>
+      <SettingsRow
+        v-for="item in dataPlugins"
+        :key="item.name"
+        class="settings-entry"
+        :label="item.label"
+        :description="
+          $t(
+            'feature.settings.database.documentCount',
+            { count: item.keys.length },
+            item.keys.length
+          )
+        "
+      >
+        <template #icon><PluginIcon :src="item.logo" /></template>
+        <a-button
+          v-if="item.available"
+          :loading="item.available.isloading"
+          @click="downloadPlugin(item.available)"
+        >
+          {{ $t('feature.dev.install') }}
+        </a-button>
+        <a-button
+          :aria-label="
+            $t('feature.settings.database.viewPlugin', { name: item.label })
+          "
+          @click="selected = item"
+        >
+          {{ $t('feature.settings.database.view') }}
+        </a-button>
+      </SettingsRow>
+    </div>
+  </SettingsSection>
+
   <a-drawer
-    v-model:visible="open"
-    width="400"
-    :closable="false"
-    :title="currentSelect.plugin.pluginName"
+    class="settings-overlay"
+    :visible="!!selected"
+    width="min(400px, 100vw)"
+    :title="selected?.label"
     placement="right"
-    class="exportDrawer"
+    @close="selected = null"
   >
-    <p
-      class="key-item"
+    <p v-if="!selected?.keys.length" class="settings-help settings-empty">
+      {{ $t('feature.settings.database.empty') }}
+    </p>
+    <button
+      v-for="key in selected?.keys"
       :key="key"
-      @click="() => showDetail(key)"
-      v-for="key in currentSelect.keys"
+      type="button"
+      class="settings-document-key"
+      @click="showDetail(key)"
     >
       {{ key }}
-    </p>
+    </button>
   </a-drawer>
   <a-modal
-    centered
-    :bodyStyle="{
-      maxHeight: '500px',
-      overflow: 'auto',
-      backgroundColor: 'var(--color-body-bg)',
-      color: 'var(--color-text-primary)'
-    }"
+    v-model:visible="showDocument"
+    class="settings-document-dialog"
+    wrap-class-name="settings-overlay"
+    :title="detailKey"
     :footer="null"
-    :closable="false"
-    v-model:visible="show"
+    centered
   >
-    <pre>{{ JSON.stringify(detail, null, 2) }}</pre>
+    <pre class="settings-document">{{ JSON.stringify(detail, null, 2) }}</pre>
+  </a-modal>
+  <a-modal
+    v-model:visible="confirmImport"
+    wrap-class-name="settings-overlay"
+    :title="$t('feature.settings.database.confirmTitle')"
+    :ok-text="$t('feature.settings.database.confirmAction')"
+    :cancel-text="$t('feature.settings.actions.cancel')"
+    :ok-button-props="{ danger: true }"
+    centered
+    @ok="importData"
+  >
+    <p class="settings-confirm-copy">
+      {{ $t('feature.settings.database.confirmHint') }}
+    </p>
   </a-modal>
   <a-modal
     v-model:visible="showSetting"
-    title="webdav 账户配置"
+    wrap-class-name="settings-overlay"
+    :title="$t('feature.settings.database.configureTitle')"
     :footer="null"
-    class="webdavModel"
+    centered
   >
-    <a-alert v-if="formState.suport === 'jianguo'" style="margin-bottom: 20px;" type="info" show-icon>
-      <template #message>
-        <div
-          @click="openHelp"
-          class="openHelp">
-          点击查看如何获取坚果云账号密码
-        </div>
-      </template>
-    </a-alert>
+    <button
+      v-if="formState.suport === 'jianguo'"
+      type="button"
+      class="settings-help settings-inline-link"
+      @click="openHelp"
+    >
+      {{ $t('feature.settings.database.nutstoreHelp') }}
+    </button>
     <a-form
+      class="settings-form"
       :model="formState"
-      name="basic"
-      :label-col="{ span: 8 }"
-      :wrapper-col="{ span: 16 }"
+      name="webdav-settings"
       autocomplete="off"
       @finish="handleOk"
     >
       <a-form-item
-        label="webdav 提供商"
+        :label="$t('feature.settings.database.providerLabel')"
         name="suport"
       >
-        <a-select v-model:value="formState.suport">
-          <a-select-option value="jianguo">坚果云</a-select-option>
-          <a-select-option value="auto">自定义</a-select-option>
+        <a-select
+          v-model:value="formState.suport"
+          dropdown-class-name="settings-dropdown"
+        >
+          <a-select-option value="jianguo">
+            {{ $t('feature.settings.database.provider.jianguo') }}
+          </a-select-option>
+          <a-select-option value="auto">
+            {{ $t('feature.settings.database.provider.auto') }}
+          </a-select-option>
         </a-select>
       </a-form-item>
       <a-form-item
-        label="服务器地址"
+        v-if="formState.suport === 'auto'"
+        :label="$t('feature.settings.database.server')"
         name="url"
-        v-show="formState.suport === 'auto'"
-        :rules="[{ required: true, message: '请填写服务器地址!' }]"
+        :rules="[
+          {
+            required: true,
+            message: $t('feature.settings.database.serverRequired'),
+          },
+        ]"
       >
         <a-input v-model:value="formState.url" />
       </a-form-item>
       <a-form-item
-        label="账户"
+        :label="$t('feature.settings.database.username')"
         name="username"
-        :rules="[{ required: true, message: '请填写 username!' }]"
+        :rules="[
+          {
+            required: true,
+            message: $t('feature.settings.database.usernameRequired'),
+          },
+        ]"
       >
         <a-input v-model:value="formState.username" />
       </a-form-item>
       <a-form-item
-        label="密码"
+        :label="$t('feature.settings.database.password')"
         name="password"
-        :rules="[{ required: true, message: '请填写 password!' }]"
+        :rules="[
+          {
+            required: true,
+            message: $t('feature.settings.database.passwordRequired'),
+          },
+        ]"
       >
         <a-input-password v-model:value="formState.password" />
       </a-form-item>
-      <a-form-item :wrapper-col="{ offset: 8, span: 16 }">
-        <a-button type="primary" html-type="submit">保存设置</a-button>
-      </a-form-item>
+      <div class="settings-actions">
+        <a-button @click="showSetting = false">
+          {{ $t('feature.settings.actions.cancel') }}
+        </a-button>
+        <a-button type="primary" html-type="submit">
+          {{ $t('feature.settings.actions.save') }}
+        </a-button>
+      </div>
     </a-form>
   </a-modal>
 </template>
+
 <script setup>
+import { computed, reactive, ref } from 'vue';
 import { useStore } from 'vuex';
-import { computed, ref, reactive } from 'vue';
-import {
-  DatabaseOutlined,
-  CloudDownloadOutlined,
-  LoadingOutlined,
-  ExportOutlined,
-  ImportOutlined,
-  SettingOutlined,
-} from '@ant-design/icons-vue';
-import { message, Modal } from 'ant-design-vue';
 import { useI18n } from 'vue-i18n';
+import { ExportOutlined, ImportOutlined } from '@ant-design/icons-vue';
+import { message } from 'ant-design-vue';
+import PluginIcon from '@/components/PluginIcon.vue';
+import SettingsRow from './SettingsRow.vue';
+import SettingsSection from './SettingsSection.vue';
+import logo from '@/assets/logo.png';
 
 const { t } = useI18n();
-
-const open = ref(false);
-const show = ref(false);
-const showSetting = ref(false);
-const currentSelect = ref({ plugin: {} });
-const detail = ref({});
-
-const defaultConfig = window.rubick.dbStorage.getItem(
-  'rubick-db-jg-webdav'
-) || {
-  url: 'https://dav.jianguoyun.com/dav/',
+const store = useStore();
+const configKey = 'rubick-db-jg-webdav';
+const nutstoreUrl = 'https://dav.jianguoyun.com/dav/';
+const savedAccount = ref({
+  url: nutstoreUrl,
   username: '',
   password: '',
+  suport: 'jianguo',
+  ...window.rubick.dbStorage.getItem(configKey),
+});
+const configured = computed(() =>
+  Boolean(savedAccount.value.username && savedAccount.value.password)
+);
+const formState = reactive({ ...savedAccount.value });
+const showSetting = ref(false);
+const confirmImport = ref(false);
+const selected = ref(null);
+const showDocument = ref(false);
+const detailKey = ref('');
+const detail = ref(null);
+
+const openSettings = () => {
+  Object.assign(formState, savedAccount.value);
+  showSetting.value = true;
 };
-
-if (!defaultConfig.suport) {
-  defaultConfig.suport = 'jianguo';
-}
-
-const formState = reactive(defaultConfig);
-
-const showKeys = (item) => {
-  open.value = true;
-  currentSelect.value = item;
-};
-
 const handleOk = () => {
-  window.rubick.dbStorage.setItem(
-    'rubick-db-jg-webdav',
-    JSON.parse(JSON.stringify(formState))
-  );
-  message.success('保存成功');
+  const account = {
+    ...formState,
+    url: formState.suport === 'jianguo' ? nutstoreUrl : formState.url,
+  };
+  window.rubick.dbStorage.setItem(configKey, account);
+  savedAccount.value = account;
   showSetting.value = false;
+  message.success(t('feature.settings.database.saved'));
 };
-
-const showDetail = (key) => {
-  show.value = true;
-  detail.value = window.rubick.db.get(key);
-};
-
 const exportData = () => {
-  if (!formState.password || !formState.username) {
-    return showSetting.value = true;
-  }
-  window.market.dbDump(JSON.parse(JSON.stringify(formState)));
+  if (!configured.value) return openSettings();
+  window.market.dbDump({ ...savedAccount.value });
 };
-
+const requestImport = () => {
+  if (!configured.value) return openSettings();
+  confirmImport.value = true;
+};
 const importData = () => {
-  if (!formState.password || !formState.username) {
-    return showSetting.value = true;
-  }
-  Modal.confirm({
-    title: '导入确认',
-    content: '导入坚果云数据将会覆盖本地数据，是否确认导入？',
-    onOk() {
-      window.market.dbImport(JSON.parse(JSON.stringify(formState)));
-    },
-  });
+  confirmImport.value = false;
+  window.market.dbImport({ ...savedAccount.value });
 };
-
-const openHelp = () => {
+const openHelp = () =>
   window.rubick.shellOpenExternal('https://help.jianguoyun.com/?p=2064');
+const showDetail = (key) => {
+  detail.value = window.rubick.db.get(key);
+  detailKey.value = key;
+  showDocument.value = true;
 };
-
-const store = useStore();
 
 const pluginsData = window.rubick.db.get('RUBICK_PLUGIN_INFO');
-
-const totalPlugins = computed(() => store.state.totalPlugins);
-
-const dataPlugins = computed(() => {
-  if (!pluginsData) return [];
-  return pluginsData.data.map((item) => {
-    let plugin = null;
-    if (['rubick-system-feature'].includes(item.name)) {
-      plugin = {
-        pluginName: '主程序',
-        isdownload: true,
-        logo: require('../../assets/logo.png'),
-      };
-    } else {
-      plugin = totalPlugins.value.find((p) => p.name === item.name);
-    }
-    const data = item.keys.map((key) => window.rubick.db.get(key));
+const dataPlugins = computed(() =>
+  (pluginsData?.data || []).map(({ name, keys }) => {
+    const main = name === 'rubick-system-feature';
+    const local = store.state.localPlugins.find((item) => item.name === name);
+    const remote = store.state.totalPlugins.find((item) => item.name === name);
     return {
-      ...item,
-      plugin,
-      data,
+      name,
+      keys: keys || [],
+      label: main
+        ? t('feature.settings.database.mainApp')
+        : local?.pluginName || remote?.pluginName || name,
+      logo: main ? logo : local?.logo || remote?.logo,
+      available: !main && !local && !remote?.isdownload ? remote : null,
     };
-  });
-});
-
-const startDownload = (name) => store.dispatch('startDownload', name);
-const successDownload = (name) => store.dispatch('successDownload', name);
-
+  })
+);
 const downloadPlugin = async (plugin) => {
-  startDownload(plugin.name);
-  await window.market.downloadPlugin(plugin);
-  message.success(t('feature.dev.installSuccess', { pluginName: plugin.name }));
-  successDownload(plugin.name);
+  store.dispatch('startDownload', plugin.name);
+  try {
+    await window.market.downloadPlugin(JSON.parse(JSON.stringify(plugin)));
+    message.success(
+      t('feature.dev.installSuccess', { pluginName: plugin.pluginName })
+    );
+  } catch (error) {
+    message.error(error.message || String(error));
+  } finally {
+    store.dispatch('finishDownload', plugin.name);
+  }
 };
 </script>
-<style lang="less">
-.openHelp {
-  cursor: pointer;
-  text-decoration: underline;
-}
-.export-header {
-  width: 100%;
-  height: 40px;
-  border-bottom: 1px solid var(--color-border-light);
-  text-align: right;
-}
-.key-item {
-  cursor: pointer;
 
-  &:hover {
-    color: var(--ant-primary-color);
-  }
+<style>
+.settings-document-key {
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--color-border-light);
+  background: transparent;
+  color: var(--color-text-content);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
 }
-.exportDrawer{
-  .ant-drawer-header{
-    background-color: var(--color-body-bg);
-    border-bottom: 1px solid var(--color-border-light);
-    .ant-drawer-title{
-      color: var(--color-text-primary);
-    }
-  }
-  .ant-drawer-body{
-    background-color: var(--color-body-bg);
-    color: var(--color-text-content)
-  }
+.settings-document-key:hover {
+  background: var(--color-list-hover);
 }
-.webdavModel{
-  .ant-modal-close-x{
-    color: var(--color-text-content);
-  }
-  .ant-modal-header{
-    background-color: var(--color-body-bg);
-    border-bottom: 1px solid var(--color-border-light);
-    .ant-modal-title{
-      color: var(--color-text-primary);
-    }
-  }
-  .ant-form-item-label>label {
-    color: var(--color-text-content);
-  }
-  .ant-modal-body {
-    background-color: var(--color-body-bg);
-    .ant-input,
-    .ant-input-password,
-    .ant-select-selector {
-      background: var(--color-input-hover) !important;
-      color: var(--color-text-content);
-    }
-    .ant-input-password-icon, .ant-select-arrow {
-      color: var(--color-action-color);
-     }
-  }
+.settings-document {
+  max-height: 56vh;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-text-content);
+}
+.settings-document-dialog .ant-modal-title {
+  padding-inline-end: 20px;
+  overflow-wrap: anywhere;
+}
+.settings-inline-link {
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.settings-confirm-copy {
+  margin: 0;
 }
 </style>

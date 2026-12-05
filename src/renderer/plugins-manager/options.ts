@@ -1,31 +1,29 @@
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import debounce from 'lodash.debounce';
 import { ipcRenderer } from 'electron';
 import { getGlobal } from '@electron/remote';
-import PinyinMatch from 'pinyin-match';
+import {
+  bestNameMatch,
+  compareSearchResults,
+  matchName,
+  NameMatch,
+  SearchRank,
+} from '@/common/utils/launcherSearch';
+import {
+  commandLabel,
+  matchesTextCommand,
+} from '@/common/utils/pluginCommands';
+import { isFolderPath } from '@/common/utils/folderInput';
+import type { ResultCategory } from '@/common/utils/launcherCategories';
+import { folderOption } from './goToFolder';
 import pluginClickEvent from './pluginClickEvent';
 import useFocus from './clipboardWatch';
 
-function formatReg(regStr) {
-  const flags = regStr.replace(/.*\/([gimy]*)$/, '$1');
-  const pattern = regStr.replace(new RegExp('^/(.*?)/' + flags + '$'), '$1');
-  return new RegExp(pattern, flags);
+interface LauncherAction {
+  name: string;
+  click: () => void;
 }
-
-function searchKeyValues(lists, value, strict = false) {
-  return lists.filter((item) => {
-    if (typeof item === 'string') {
-      return !!PinyinMatch.match(item, value);
-    }
-    if (item.type === 'regex' && !strict) {
-      return formatReg(item.match).test(value);
-    }
-    if (item.type === 'over' && !strict) {
-      return true;
-    }
-    return false;
-  });
-}
+type RankedAction = LauncherAction & { rank: SearchRank; resultCategory: ResultCategory };
 
 const optionsManager = ({
   searchValue,
@@ -33,147 +31,127 @@ const optionsManager = ({
   openPlugin,
   currentPlugin,
 }) => {
-  const optionsRef = ref([]);
+  const optionsRef = ref<LauncherAction[]>([]);
+  const resolvedQuery = ref('');
+  const resolvedText = ref('');
+  const setOptionsRef = (options: LauncherAction[]) => {
+    optionsRef.value = options;
+  };
+  const context = useFocus({ currentPlugin, searchValue, openPlugin, setOptionsRef });
+  const { clipboardFile, clipboardText } = context;
 
   // 全局快捷键
   ipcRenderer.on('global-short-key', (e, msg) => {
     const options = getOptionsFromSearchValue(msg, true);
-    options[0].click();
+    options[0]?.click();
   });
 
-  const getIndex = (cmd, value) => {
-    let index = 0;
-    if (PinyinMatch.match(cmd.label || cmd, value)) {
-      index += 1;
-    }
-    if (cmd.label) {
-      index -= 1;
-    }
-    return index;
+  const pluginOption = (plugin, fe, cmd, payload: string, hit?: NameMatch) => {
+    const name = commandLabel(cmd);
+    const option = {
+      name,
+      value: 'plugin',
+      icon: plugin.logo,
+      desc: fe.explain,
+      type: plugin.pluginType,
+      resultCategory: 'plugin' as const,
+      match: hit?.match,
+      rank: hit?.rank ?? SearchRank.Handler,
+      click: () => pluginClickEvent({
+        plugin,
+        fe,
+        cmd,
+        ext: typeof cmd !== 'string' ? { code: fe.code, type: cmd.type, payload } : null,
+        openPlugin,
+        option,
+      }),
+    };
+    return option;
   };
 
   const getOptionsFromSearchValue = (value, strict = false) => {
     const localPlugins = getGlobal('LOCAL_PLUGINS').getLocalPlugins();
-    let options: any = [];
-    // todo 先搜索 plugin
-    localPlugins.forEach((plugin) => {
-      const feature = plugin.features;
-      // 系统插件无 features 的情况，不需要再搜索
-      if (!feature) return;
-      feature.forEach((fe) => {
-        const cmds = searchKeyValues(fe.cmds, value, strict);
-        options = [
-          ...options,
-          ...cmds.map((cmd) => {
-            const option = {
-              name: cmd.label || cmd,
-              value: 'plugin',
-              icon: plugin.logo,
-              desc: fe.explain,
-              type: plugin.pluginType,
-              match: PinyinMatch.match(cmd.label || cmd, value),
-              zIndex: getIndex(cmd, value), // 排序权重
-              click: () => {
-                pluginClickEvent({
-                  plugin,
-                  fe,
-                  cmd,
-                  ext: cmd.type
-                    ? {
-                        code: fe.code,
-                        type: cmd.type || 'text',
-                        payload: searchValue.value,
-                      }
-                    : null,
-                  openPlugin,
-                  option,
-                });
-              },
-            };
-            return option;
-          }),
-        ];
-      });
-    });
-    // todo 再搜索 app
-    const appPlugins = appList.value || [];
-    const descMap = new Map();
-    options = [
-      ...options,
-      ...appPlugins
-        .filter((plugin) => {
-          if (!descMap.get(plugin)) {
-            descMap.set(plugin, true);
-            let has = false;
-            plugin.keyWords.some((keyWord) => {
-              const match = PinyinMatch.match(keyWord, value);
-              if (
-                // keyWord
-                //   .toLocaleUpperCase()
-                //   .indexOf(value.toLocaleUpperCase()) >= 0 ||
-                match
-              ) {
-                has = keyWord;
-                plugin.name = keyWord;
-                plugin.match = match;
-                return true;
-              }
-              return false;
-            });
-            return has;
-          } else {
-            return false;
-          }
-        })
-        .map((plugin) => {
-          const option = {
-            ...plugin,
-            zIndex: 0,
-            click: () => {
-              openPlugin(plugin, option);
-            },
-          };
-          return option;
-        }),
-    ];
-    return options;
-  };
-
-  watch(searchValue, () => search(searchValue.value));
-  // search Input operation
-  const search = debounce((value) => {
-    if (currentPlugin.value.name) return;
-    if (clipboardFile.value.length) return;
-    if (!value) {
-      optionsRef.value = [];
-      return;
+    const options: RankedAction[] = [];
+    const query = String(value);
+    if (!query.trim()) return options;
+    if (isFolderPath(query)) options.push(folderOption(query));
+    for (const plugin of localPlugins) {
+      for (const fe of plugin.features || []) {
+        if (fe.platform?.length && !fe.platform.includes(process.platform)) continue;
+        for (const cmd of fe.cmds || []) {
+          const keyword = typeof cmd === 'string';
+          if (!keyword && (strict || !matchesTextCommand(cmd, query))) continue;
+          const hit = matchName(commandLabel(cmd), query);
+          if (!keyword || hit) options.push(pluginOption(plugin, fe, cmd, query, hit));
+        }
+      }
     }
-    optionsRef.value = getOptionsFromSearchValue(value);
-  }, 100);
-
-  const setOptionsRef = (options) => {
-    optionsRef.value = options;
+    const seen = new Set();
+    for (const app of appList.value || []) {
+      if (seen.has(app)) continue;
+      seen.add(app);
+      const hit = bestNameMatch(app.keyWords || [app.name], query);
+      if (!hit) continue;
+      const option = {
+        ...app,
+        ...hit,
+        // Local targets can finish their one-time stat after the search resolves.
+        get resultCategory(): ResultCategory {
+          return app.resultCategory ?? 'app';
+        },
+        click: () => openPlugin(app, option),
+      };
+      options.push(option);
+    }
+    return options.sort(compareSearchResults);
   };
 
-  const {
-    searchFocus,
-    clipboardFile,
-    clearClipboardFile,
-    readClipboardContent,
-  } = useFocus({
-    currentPlugin,
-    optionsRef,
-    openPlugin,
-    setOptionsRef,
+  const getTextHandlers = (text: string, query: string) => {
+    const options: RankedAction[] = [];
+    const matches = (...labels: string[]) =>
+      !query || labels.some((label) => matchName(label, query));
+    if (isFolderPath(text) && matches('前往文件夹', 'Go to Folder')) options.push(folderOption(text));
+    for (const plugin of getGlobal('LOCAL_PLUGINS').getLocalPlugins()) {
+      for (const fe of plugin.features || []) {
+        if (fe.platform?.length && !fe.platform.includes(process.platform)) continue;
+        const cmds = fe.cmds || [];
+        const featureMatch = matches(plugin.pluginName, fe.explain, ...cmds.filter((cmd) => typeof cmd === 'string'));
+        for (const cmd of cmds) {
+          if (typeof cmd === 'string' || !matchesTextCommand(cmd, text)) continue;
+          const hit = matchName(commandLabel(cmd), query);
+          if (featureMatch || hit) options.push(pluginOption(plugin, fe, cmd, text, hit));
+        }
+      }
+    }
+    return options.sort(compareSearchResults);
+  };
+
+  const applySearch = (value: string, text: string) => {
+    if (currentPlugin.value.name || clipboardFile.value.length) return;
+    optionsRef.value = text ? getTextHandlers(text, value.trim()) : value ? getOptionsFromSearchValue(value) : [];
+    resolvedQuery.value = value;
+    resolvedText.value = text;
+  };
+  const search = debounce(applySearch, 100);
+  watch(appList, () => {
+    if (searchValue.value && !clipboardText.value) search(searchValue.value, '');
+  });
+  watch([searchValue, clipboardText, clipboardFile], ([value, text], [, previousText]) => {
+    search.cancel();
+    if (text !== previousText || !value) applySearch(value, text);
+    else search(value, text);
+  });
+  ipcRenderer.on('launcher:features-changed', () => {
+    search.cancel();
+    applySearch(searchValue.value, clipboardText.value);
   });
 
   return {
+    ...context,
     setOptionsRef,
     options: optionsRef,
-    searchFocus,
-    clipboardFile,
-    clearClipboardFile,
-    readClipboardContent,
+    resultsCurrent: computed(() => !!clipboardFile.value.length ||
+      (resolvedQuery.value === searchValue.value && resolvedText.value === clipboardText.value)),
   };
 };
 

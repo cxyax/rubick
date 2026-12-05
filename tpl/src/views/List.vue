@@ -1,137 +1,157 @@
 <template>
-  <div class="list-container">
-    <div class="options" v-show="!!(lists || []).length">
-      <div
-        :key="index"
-        :class="currentSelect === index ? 'active op-item' : 'op-item'"
-        v-for="(item, index) in lists"
-        @click="select(item)"
-      >
-        <img v-if="item.icon" class="icon" :src="item.icon" />
-        <div class="content">
-          <div class="title">{{ item.title }}</div>
-          <div class="desc">{{ decodeURIComponent(item.description) }}</div>
-        </div>
-      </div>
-    </div>
+  <div class="template-options" ref="container" aria-label="插件结果">
+    <button
+      v-for="(item, index) in items"
+      :key="index"
+      type="button"
+      :class="['template-option', { active: current === index }]"
+      @mousemove="current = index"
+      @click="select(item)"
+    >
+      <img v-if="item.icon" class="icon" :src="item.icon" alt="" />
+      <span class="content">
+        <span class="title">{{ item.title }}</span>
+        <span v-if="item.description" class="description">
+          {{ item.description }}
+        </span>
+      </span>
+    </button>
   </div>
 </template>
-<script setup lang="ts">
-import { useRoute } from "vue-router";
-import { ref, onBeforeUnmount, watch } from "vue";
-const { ipcRenderer } = window.require("electron");
 
-const route = useRoute();
+<script setup>
+import {
+  defineProps,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 
-const itemHeight = 60;
-const itemMaxNum = 10;
-const defaultHeight = 60;
+const props = defineProps({ activation: { type: Object, required: true } });
+const items = ref([]);
+const current = ref(0);
+const container = ref(null);
+let revision = 0;
 
-const { code, type, payload } = route.params;
-const current = window.exports[code];
-window.rubick.setExpendHeight(defaultHeight);
-
-const lists = ref([]);
-watch([lists], () => {
-  const height = lists.value.length > itemMaxNum ? itemMaxNum * itemHeight : itemHeight * lists.value.length
-  window.rubick.setExpendHeight(defaultHeight + height);
-});
-current.args.enter &&
-  current.args.enter({ code: code, type, payload }, (result) => {
-    lists.value = result;
-  });
-
-const currentSelect = ref(0);
-ipcRenderer.on(`changeCurrent`, (e, result) => {
-  if (
-    currentSelect.value + result > lists.value.length - 1 ||
-    lists.value + result < 0
-  ) {
-    return;
+const update = (kind, query) => {
+  const { action, args } = props.activation;
+  if (typeof args[kind] !== 'function') return;
+  const request = ++revision;
+  const done = (result) => {
+    if (request !== revision) return;
+    items.value = Array.isArray(result) ? result.filter(Boolean) : [];
+    current.value = 0;
+    if (container.value) container.value.scrollTop = 0;
+  };
+  const result =
+    kind === 'enter'
+      ? args.enter(action, done)
+      : args.search(action, query, done);
+  if (Array.isArray(result)) done(result);
+  else if (result && typeof result.then === 'function') {
+    result
+      .then((value) => {
+        if (Array.isArray(value)) done(value);
+      })
+      .catch(() => done([]));
   }
-  currentSelect.value = currentSelect.value + result;
-});
-window.rubick.setSubInput(({ text }) => {
-  current.args.search &&
-    current.args.search({ code, type: "", payload: [] }, text, (result) => {
-      lists.value = result || [];
-    });
-}, "搜索");
+};
 
 const select = (item) => {
-  current.args.select && current.args.select({code, type: '', payload: [] }, item);
+  const { action, args } = props.activation;
+  if (item && typeof args.select === 'function') args.select(action, item);
 };
 
-const onKeydownAction = (e) => {
-  if (e.code === "Enter") {
-    return select(lists.value[currentSelect.value]);
-  }
-  let index = 0;
-  if (e.code === "ArrowDown") {
-    index = 1;
-  }
-  if (e.code === "ArrowUp") {
-    index = -1;
-  }
-  if (!lists.value.length) return;
-  if (
-    currentSelect.value + index > lists.value.length - 1 ||
-    currentSelect.value + index < 0
-  )
-    return;
-  currentSelect.value = currentSelect.value + index;
+const onKey = (event) => {
+  if (event.code === 'Enter') select(items.value[current.value]);
+  const delta =
+    event.code === 'ArrowDown' ? 1 : event.code === 'ArrowUp' ? -1 : 0;
+  if (!delta || !items.value.length) return;
+  event.preventDefault();
+  current.value = Math.max(
+    0,
+    Math.min(items.value.length - 1, current.value + delta)
+  );
+  nextTick(() =>
+    container.value?.children[current.value]?.scrollIntoView({
+      block: 'nearest',
+    })
+  );
 };
 
-window.addEventListener("keydown", onKeydownAction);
-
-onBeforeUnmount(() => {
-  window.removeEventListener("keydown", onKeydownAction);
+const resize = () =>
+  window.rubick.setExpendHeight(60 + Math.min(items.value.length, 8) * 54);
+watch(items, resize);
+onMounted(() => {
+  resize();
+  update('enter');
+  if (typeof props.activation.args.search === 'function') {
+    const { placeholder } = props.activation.args;
+    window.rubick.setSubInput(
+      ({ text }) => update('search', text),
+      typeof placeholder === 'string' ? placeholder : '搜索'
+    );
+  }
+  window.addEventListener('keydown', onKey);
 });
-
+onBeforeUnmount(() => {
+  revision += 1;
+  window.removeEventListener('keydown', onKey);
+});
 </script>
-<style>
-.options {
-  position: absolute;
-  left: 0;
-  width: 100%;
-  z-index: 99;
-  max-height: calc(100vh);
+
+<style scoped>
+.template-options {
+  height: 100vh;
   overflow: auto;
+  color: #24242c;
 }
-.options::-webkit-scrollbar {
-  width: 0;
-}
-.op-item {
-  padding: 0 10px;
-  height: 60px;
-  max-height: 500px;
-  overflow: auto;
-  background: #fafafa;
+.template-option {
   display: flex;
   align-items: center;
-  font-size: 14px;
+  gap: 12px;
+  width: 100%;
+  height: 54px;
+  padding: 0 16px;
   text-align: left;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: none;
+  cursor: pointer;
 }
 .icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 100%;
-  margin-right: 10px;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
 }
-.title {
-  width: 500px;
+.content {
+  min-width: 0;
+}
+.title,
+.description {
+  display: block;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.desc {
-  color: #999;
-  width: 500px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.description {
+  font-size: 12px;
+  color: #666672;
 }
-.op-item.active {
-  background: #dee2e8;
+.active {
+  background: #eeeef3;
+}
+.dark .template-options {
+  color: #e8e8f0;
+  color-scheme: dark;
+}
+.dark .description {
+  color: #b3b3c5;
+}
+.dark .active {
+  background: #2c2f3b;
 }
 </style>

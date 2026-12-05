@@ -1,9 +1,10 @@
 import { reactive, toRefs, ref } from 'vue';
-import { nativeImage, ipcRenderer } from 'electron';
-import { getGlobal } from '@electron/remote';
+import { nativeImage, ipcRenderer, shell } from 'electron';
 import appSearch from '@/core/app-search';
 import { PluginHandler } from '@/core';
 import path from 'path';
+import { promises as fs } from 'fs';
+import { localTargetCategory } from '@/common/utils/launcherCategories';
 import commonConst from '@/common/utils/commonConst';
 import { exec } from 'child_process';
 import searchManager from './search';
@@ -32,8 +33,16 @@ const createPluginManager = (): any => {
 
   const initPlugins = async () => {
     initPluginHistory();
-    appList.value = await appSearch(nativeImage);
     initLocalStartPlugin();
+    // Registered files and folders are available even while the OS app scan runs.
+    try {
+      const apps = (await appSearch(nativeImage)) || [];
+      const local = appList.value;
+      const paths = new Set(local.map((item) => item.desc));
+      appList.value = [...apps.filter((item) => !paths.has(item.desc)), ...local];
+    } catch (error) {
+      console.warn('Could not load the app catalog:', error);
+    }
   };
 
   const initPluginHistory = () => {
@@ -43,13 +52,28 @@ const createPluginManager = (): any => {
     }
   };
 
+  const localStartEntry = (plugin) => {
+    const target = typeof plugin.desc === 'string' && path.isAbsolute(plugin.desc) ? plugin.desc : '';
+    const entry = reactive({
+      ...plugin,
+      localStartPath: target,
+      resultCategory: localTargetCategory(target, process.platform),
+    });
+    if (target) {
+      void fs.stat(target).then((info) => {
+        entry.resultCategory = localTargetCategory(target, process.platform, info);
+      }).catch(() => undefined);
+    }
+    return entry;
+  };
+
   const initLocalStartPlugin = () => {
     const result = ipcRenderer.sendSync('msg-trigger', {
       type: 'dbGet',
       data: { id: 'rubick-local-start-app' },
     });
     if (result && result.value) {
-      appList.value.push(...result.value);
+      appList.value = result.value.map(localStartEntry);
     }
   };
 
@@ -58,53 +82,41 @@ const createPluginManager = (): any => {
   };
 
   window.addLocalStartPlugin = ({ plugin }) => {
-    window.removeLocalStartPlugin({ plugin });
-    appList.value.push(plugin);
+    appList.value = [
+      ...appList.value.filter((app) => app.desc !== plugin.desc),
+      localStartEntry(plugin),
+    ];
   };
 
-  const loadPlugin = async (plugin) => {
-    setSearchValue('');
-    ipcRenderer.send('msg-trigger', {
-      type: 'setExpendHeight',
-      data: 60,
-    });
-    state.pluginLoading = true;
-    state.currentPlugin = plugin;
-    // 自带的插件不需要检测更新
-    if (plugin.name === 'rubick-system-feature') return;
-    await pluginInstance.upgrade(plugin.name);
-    state.pluginLoading = false;
-  };
-
+  let launchRevision = 0;
   const openPlugin = async (plugin, option) => {
-    ipcRenderer.send('msg-trigger', {
-      type: 'removePlugin',
-    });
-    window.initRubick();
     if (plugin.pluginType === 'ui' || plugin.pluginType === 'system') {
-      if (state.currentPlugin && state.currentPlugin.name === plugin.name) {
-        window.rubick.showMainWindow();
+      const revision = ++launchRevision;
+      const isExternal = plugin.source === 'utools';
+      const isCenter = plugin.name === 'rubick-system-feature';
+      if (!isExternal && !isCenter) await pluginInstance.upgrade(plugin.name);
+      if (revision !== launchRevision) return;
+      try {
+        window.rubick.openPlugin(JSON.parse(JSON.stringify({
+          ...plugin,
+          ext: plugin.ext || { code: plugin.feature.code, type: 'text', payload: null },
+        })));
+      } catch (error) {
+        message.error(error.message || String(error));
         return;
       }
-      await loadPlugin(plugin);
-      window.rubick.openPlugin(
-        JSON.parse(
-          JSON.stringify({
-            ...plugin,
-            ext: plugin.ext || {
-              code: plugin.feature.code,
-              type: plugin.cmd.type || 'text',
-              payload: null,
-            },
-          })
-        )
-      );
+      if (isCenter) return;
     }
     if (plugin.pluginType === 'app') {
       try {
-        exec(plugin.action);
+        if (plugin.localStartPath) {
+          const error = await shell.openPath(plugin.localStartPath);
+          if (error) return message.error(error);
+        } else {
+          exec(plugin.action);
+        }
       } catch (e) {
-        message.error('启动应用出错，请确保启动应用存在！');
+        return message.error(e.message || String(e));
       }
     }
     changePluginHistory({
@@ -162,10 +174,13 @@ const createPluginManager = (): any => {
     searchManager();
   const {
     options,
+    resultsCurrent,
     searchFocus,
     setOptionsRef,
     clipboardFile,
-    clearClipboardFile,
+    clipboardText,
+    setClipboardText,
+    clearClipboard,
     readClipboardContent,
   } = optionsManager({
     searchValue,
@@ -200,20 +215,23 @@ const createPluginManager = (): any => {
     // todo
   };
 
-  window.loadPlugin = (plugin) => loadPlugin(plugin);
-
   window.updatePlugin = ({ currentPlugin }: any) => {
     state.currentPlugin = currentPlugin;
-    getGlobal('LOCAL_PLUGINS').updatePlugin(currentPlugin);
   };
 
   window.setCurrentPlugin = ({ currentPlugin }) => {
     state.currentPlugin = currentPlugin;
+    state.pluginLoading = true;
+    clearClipboard();
     setSearchValue('');
+    window.removeSubInput();
+    document.getElementById('search')?.focus();
   };
 
   window.initRubick = () => {
+    launchRevision += 1;
     state.currentPlugin = {};
+    state.pluginLoading = false;
     setSearchValue('');
     setOptionsRef([]);
     window.setSubInput({ placeholder: '' });
@@ -221,6 +239,11 @@ const createPluginManager = (): any => {
 
   window.pluginLoaded = () => {
     state.pluginLoading = false;
+  };
+
+  window.pluginLoadFailed = () => {
+    message.error('无法打开此插件，请检查插件文件和兼容性。');
+    ipcRenderer.send('msg-trigger', { type: 'removePlugin' });
   };
 
   window.searchFocus = (args, strict) => {
@@ -241,12 +264,15 @@ const createPluginManager = (): any => {
     openPlugin,
     changeSelect,
     options,
+    resultsCurrent,
     searchValue,
     placeholder,
     searchFocus,
     setSearchValue,
     clipboardFile,
-    clearClipboardFile,
+    clipboardText,
+    setClipboardText,
+    clearClipboard,
     readClipboardContent,
     setPluginHistory,
     changePluginHistory,

@@ -1,26 +1,101 @@
 import getCopyFiles from '@/common/utils/getCopyFiles';
 import { clipboard, nativeImage, ipcRenderer } from 'electron';
 import { getGlobal } from '@electron/remote';
+import fs from 'fs';
 import path from 'path';
+import {
+  commandLabel,
+  isImageCommand,
+  matchesFilesCommand,
+} from '@/common/utils/pluginCommands';
 import pluginClickEvent from './pluginClickEvent';
+import { folderOption } from './goToFolder';
 import localConfig from '../confOp';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 
-export default ({ currentPlugin, optionsRef, openPlugin, setOptionsRef }) => {
+const normalizeFile = (file) => {
+  if (typeof file?.path !== 'string') return null;
+  if (typeof file.isFile === 'boolean' && typeof file.isDirectory === 'boolean')
+    return file;
+  try {
+    const info = fs.statSync(file.path);
+    return {
+      path: file.path,
+      name: path.basename(file.path) || file.path,
+      isFile: info.isFile(),
+      isDirectory: info.isDirectory(),
+    };
+  } catch {
+    return null;
+  }
+};
+
+export default ({ currentPlugin, searchValue, openPlugin, setOptionsRef }) => {
   const clipboardFile: any = ref([]);
-  const searchFocus = (files, strict = true) => {
-    const config: any = localConfig.getConfig();
-    // 未开启自动粘贴
-    if (!config.perf.common.autoPast && strict) return;
+  const clipboardText = ref('');
+  let autoFillRevision = 0;
+  watch([searchValue, currentPlugin], () => { autoFillRevision += 1; }, { flush: 'sync' });
+  const setClipboardText = (text: string) => {
+    autoFillRevision += 1;
+    clipboardFile.value = [];
+    clipboardText.value = text.trim() ? text : '';
+  };
+  const clearClipboard = () => {
+    setClipboardText('');
+    setOptionsRef([]);
+  };
 
-    if (currentPlugin.value.name) return;
-    const fileList = files || getCopyFiles();
-    // 拷贝的是文件
-    if (fileList) {
+  const getPluginOptions = (files, image?: string) => {
+    const options: Array<{
+      name: string;
+      value: string;
+      icon: string;
+      desc: string;
+      type: string;
+      click: () => void;
+    }> = [];
+    for (const plugin of getGlobal('LOCAL_PLUGINS').getLocalPlugins()) {
+      for (const fe of plugin.features || []) {
+        if (fe.platform?.length && !fe.platform.includes(process.platform)) continue;
+        for (const cmd of fe.cmds || []) {
+          const isImage = !!image && isImageCommand(cmd);
+          if (!isImage && !matchesFilesCommand(cmd, files)) continue;
+          const option = {
+            name: commandLabel(cmd),
+            value: 'plugin',
+            icon: plugin.logo,
+            desc: fe.explain,
+            type: plugin.pluginType,
+            click: () => {
+              pluginClickEvent({
+                plugin,
+                fe,
+                cmd,
+                option,
+                openPlugin,
+                ext: {
+                  code: fe.code,
+                  type: cmd.type,
+                  payload: isImage ? image : files,
+                },
+              });
+              clearClipboard();
+            },
+          };
+          options.push(option);
+        }
+      }
+    }
+    return options;
+  };
+
+  const showFiles = (files) => {
+    const fileList = files.map(normalizeFile).filter(Boolean);
+    if (fileList.length) {
       window.setSubInputValue({ value: '' });
+      clipboardText.value = '';
       clipboardFile.value = fileList;
-      const localPlugins = getGlobal('LOCAL_PLUGINS').getLocalPlugins();
-      const options: any = [
+      const options: any[] = [
         {
           name: '复制路径',
           value: 'plugin',
@@ -32,169 +107,73 @@ export default ({ currentPlugin, optionsRef, openPlugin, setOptionsRef }) => {
           },
         },
       ];
-      // 判断复制的文件类型是否一直
-      const commonLen = fileList.filter(
-        (file) => path.extname(fileList[0].path) === path.extname(file.path)
-      ).length;
-      // 复制路径
-      if (commonLen !== fileList.length) {
-        setOptionsRef(options);
-        return;
-      }
-
-      // 再正则插件
+      let image;
       if (fileList.length === 1) {
-        localPlugins.forEach((plugin) => {
-          const feature = plugin.features;
-          // 系统插件无 features 的情况，不需要再搜索
-          if (!feature) return;
-          feature.forEach((fe) => {
-            const ext = path.extname(fileList[0].path);
-            fe.cmds.forEach((cmd) => {
-              const regImg = /\.(png|jpg|gif|jpeg|webp)$/;
-              if (
-                cmd.type === 'img' &&
-                regImg.test(ext) &&
-                fileList.length === 1
-              ) {
-                const option = {
-                  name: cmd.label,
-                  value: 'plugin',
-                  icon: plugin.logo,
-                  desc: fe.explain,
-                  type: plugin.pluginType,
-                  click: () => {
-                    pluginClickEvent({
-                      plugin,
-                      fe,
-                      cmd,
-                      ext: {
-                        code: fe.code,
-                        type: cmd.type || 'text',
-                        payload: nativeImage
-                          .createFromPath(fileList[0].path)
-                          .toDataURL(),
-                      },
-                      openPlugin,
-                      option,
-                    });
-                    clearClipboardFile();
-                  },
-                };
-                options.push(option);
-              }
-              // 如果是文件，且符合文件正则类型
-              if (
-                fileList.length > 1 ||
-                (cmd.type === 'file' && new RegExp(cmd.match).test(ext))
-              ) {
-                const option = {
-                  name: cmd,
-                  value: 'plugin',
-                  icon: plugin.logo,
-                  desc: fe.explain,
-                  type: plugin.pluginType,
-                  click: () => {
-                    pluginClickEvent({
-                      plugin,
-                      fe,
-                      cmd,
-                      option,
-                      ext: {
-                        code: fe.code,
-                        type: cmd.type || 'text',
-                        payload: fileList,
-                      },
-                      openPlugin,
-                    });
-                    clearClipboardFile();
-                  },
-                };
-                options.push(option);
-              }
-            });
-          });
-        });
+        const file = fileList[0];
+        if (file.isDirectory) options.push(folderOption(file.path));
+        if (file.isFile && /\.(png|jpe?g|gif|webp|bmp|ico)$/i.test(file.path)) {
+          const source = nativeImage.createFromPath(file.path);
+          if (!source.isEmpty()) image = source.toDataURL();
+        }
       }
-      setOptionsRef(options);
-      clipboard.clear();
+      setOptionsRef([...options, ...getPluginOptions(fileList, image)]);
+      return true;
+    }
+    return false;
+  };
+
+  const showImage = () => {
+    const image = clipboard.readImage();
+    if (image.isEmpty()) return false;
+    const dataUrl = image.toDataURL();
+    window.setSubInputValue({ value: '' });
+    clipboardText.value = '';
+    clipboardFile.value = [
+      { isFile: true, isDirectory: false, path: null, dataUrl },
+    ];
+    setOptionsRef(getPluginOptions([], dataUrl));
+    return true;
+  };
+
+  const searchFocus = async (files?, strict = true) => {
+    const revision = ++autoFillRevision;
+    if (currentPlugin.value.name) return;
+    // Files explicitly supplied by the OS aren't taken from the clipboard.
+    if (!strict) return showFiles(files || []);
+    const isEmpty = () => !currentPlugin.value.name && !searchValue.value &&
+      !clipboardText.value && !clipboardFile.value.length &&
+      !document.querySelector<HTMLInputElement>('#search')?.value;
+    if (!localConfig.getConfig()?.perf?.common?.autoPast || !isEmpty()) return;
+    const recent = await ipcRenderer.invoke('launcher:clipboard-recent').catch(() => false);
+    if (!recent || revision !== autoFillRevision || !isEmpty()) return;
+    if (process.platform === 'darwin' && (clipboard.has('org.nspasteboard.ConcealedType') ||
+      clipboard.has('org.nspasteboard.TransientType'))) return;
+    if (showFiles(getCopyFiles() || []) || showImage()) return;
+    const text = clipboard.readText();
+    if (text.trim()) setClipboardText(text);
+  };
+
+  const readClipboardContent = (event: ClipboardEvent) => {
+    autoFillRevision += 1;
+    if (currentPlugin.value.name || event.defaultPrevented) return;
+    const text = event.clipboardData?.getData('text/plain') || '';
+    if (event.isTrusted && (showFiles(getCopyFiles() || []) || (!text.trim() && showImage()))) {
+      event.preventDefault();
       return;
     }
-    const clipboardType = clipboard.availableFormats();
-    if (!clipboardType.length) return;
-    if ('text/plain' === clipboardType[0]) {
-      const contentText = clipboard.readText();
-      if (contentText.trim()) {
-        clearClipboardFile();
-        window.setSubInputValue({ value: contentText });
-      }
-      clipboard.clear();
+    // Pasting into an existing search still behaves like editing an ordinary input.
+    if (text.trim() && !(event.target as HTMLInputElement)?.value) {
+      event.preventDefault();
+      setClipboardText(text);
     }
-  };
-
-  const clearClipboardFile = () => {
-    clipboardFile.value = [];
-    optionsRef.value = [];
-  };
-  // 触发 ctrl + v 主动粘贴时
-  const readClipboardContent = () => {
-    // read image
-    const img = clipboard.readImage();
-    const dataUrl = img.toDataURL();
-    if (!dataUrl.replace('data:image/png;base64,', '')) return;
-    clipboardFile.value = [
-      {
-        isFile: true,
-        isDirectory: false,
-        path: null,
-        dataUrl,
-      },
-    ];
-    const localPlugins = getGlobal('LOCAL_PLUGINS').getLocalPlugins();
-    const options: any = [];
-    // 再正则插件
-    localPlugins.forEach((plugin) => {
-      const feature = plugin.features;
-      // 系统插件无 features 的情况，不需要再搜索
-      if (!feature) return;
-      feature.forEach((fe) => {
-        fe.cmds.forEach((cmd) => {
-          if (cmd.type === 'img') {
-            const option = {
-              name: cmd.label,
-              value: 'plugin',
-              icon: plugin.logo,
-              desc: fe.explain,
-              type: plugin.pluginType,
-              click: () => {
-                pluginClickEvent({
-                  plugin,
-                  fe,
-                  cmd,
-                  ext: {
-                    code: fe.code,
-                    type: cmd.type || 'text',
-                    payload: dataUrl,
-                  },
-                  openPlugin,
-                  option,
-                });
-                clearClipboardFile();
-              },
-            };
-            options.push(option);
-          }
-        });
-      });
-
-      setOptionsRef(options);
-    });
   };
 
   return {
     searchFocus,
     clipboardFile,
-    clearClipboardFile,
+    clipboardText,
+    clearClipboard,
+    setClipboardText,
     readClipboardContent,
   };
 };

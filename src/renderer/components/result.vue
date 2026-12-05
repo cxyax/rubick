@@ -1,276 +1,436 @@
 <template>
-  <div v-show="!currentPlugin.name" class="options">
+  <div v-if="entries.length || showCategories" class="options">
     <div
-      class="history-plugins"
-      v-if="
-        !options.length &&
-        !searchValue &&
-        !clipboardFile.length &&
-        config.perf.common.history
-      "
+      v-if="showCategories"
+      class="category-strip"
+      role="group"
+      :aria-label="copy.filterLabel"
+      :style="{ height: `${LAUNCHER_CATEGORY_HEIGHT}px` }"
     >
-      <a-row>
-        <a-col
-          @click="() => openPlugin(item)"
-          @contextmenu.prevent="openMenu($event,item)"
-          :class="
-            currentSelect === index ? 'active history-item' : 'history-item'
-          "
-          :span="3"
-          v-for="(item, index) in pluginHistory"
-          :key="index"
-        >
-          <a-avatar style="width: 28px; height: 28px" :src="item.icon" />
-          <div class="name ellpise">
-            {{ item.cmd || item.pluginName || item._name || item.name }}
-          </div>
-          <div class="badge" v-if="item.pin"></div>
-        </a-col>
-      </a-row>
+      <button
+        v-for="key in SEARCH_CATEGORIES"
+        :key="key"
+        type="button"
+        class="category-chip"
+        :aria-pressed="key === category"
+        :aria-controls="entries.length ? 'launcher-results' : undefined"
+        @mousedown.prevent
+        @click="emit('selectCategory', key)"
+      >
+        {{ copy.categories[key] }}
+      </button>
     </div>
-    <a-list v-else item-layout="horizontal" :dataSource="sort(options)">
-      <template #renderItem="{ item, index }">
-        <a-list-item
-          @click="() => item.click()"
-          :class="currentSelect === index ? 'active op-item' : 'op-item'"
+    <p v-if="showCategories && resultsReady && !entries.length" class="category-empty" role="status">
+      {{ copy.empty[category] }}
+    </p>
+    <ul
+      v-if="entries.length"
+      id="launcher-results"
+      ref="viewport"
+      :class="['launcher-results', `mode-${mode}`]"
+      :style="{
+        '--launcher-columns': columns,
+        '--launcher-row-height': `${launcherRowHeight[mode]}px`,
+      }"
+      role="listbox"
+      :aria-label="isHistory ? copy.history : copy.results"
+    >
+      <li
+        v-for="(entry, index) in entries"
+        :id="`launcher-result-${index}`"
+        :key="index"
+        class="result-option"
+        role="option"
+        :aria-selected="currentSelect === index"
+        :aria-keyshortcuts="
+          entry.shortcut
+            ? `${isMac ? 'Meta' : 'Control'}+${index + 1}`
+            : undefined
+        "
+        :title="
+          entry.description
+            ? `${entry.name} — ${entry.description}`
+            : entry.name
+        "
+        @click="emit('choosePlugin', index)"
+        @contextmenu="openMenu($event, entry.item)"
+      >
+        <a-avatar
+          class="result-icon"
+          shape="square"
+          :size="28"
+          :src="entry.icon"
+          alt=""
+          aria-hidden="true"
         >
-          <a-list-item-meta :description="renderDesc(item.desc)">
-            <template #title>
-              <span v-html="renderTitle(item.name, item.match)"></span>
+          <template #icon><AppstoreOutlined /></template>
+        </a-avatar>
+        <span class="result-copy">
+          <span class="result-name">
+            <template v-if="entry.match">
+              <span v-text="entry.name.slice(0, entry.match[0])" />
+              <mark v-text="entry.name.slice(entry.match[0], entry.match[1] + 1)" />
+              <span v-text="entry.name.slice(entry.match[1] + 1)" />
             </template>
-            <template #avatar>
-              <a-avatar style="border-radius: 0" :src="item.icon" />
-            </template>
-          </a-list-item-meta>
-        </a-list-item>
-      </template>
-    </a-list>
+            <template v-else>{{ entry.name }}</template>
+          </span>
+          <span
+            v-if="entry.description && mode === 'list'"
+            class="result-description"
+          >
+            {{ entry.description }}
+          </span>
+        </span>
+        <span
+          v-if="showCategories && category === 'all' && mode === 'list' && entry.item.resultCategory"
+          class="result-kind"
+        >
+          {{ copy.categories[entry.item.resultCategory] }}
+        </span>
+        <PushpinFilled
+          v-if="isHistory && entry.item.pin"
+          class="result-pin"
+          :title="copy.pinned"
+        />
+        <kbd
+          v-if="mode === 'list' && entry.shortcut"
+          class="result-shortcut"
+          aria-hidden="true"
+        >
+          {{ entry.shortcut }}
+        </kbd>
+      </li>
+    </ul>
   </div>
 </template>
 
 <script lang="ts" setup>
-import { defineEmits, defineProps, reactive, ref, toRaw, watch } from 'vue';
-import localConfig from '../confOp';
+import {
+  computed,
+  defineEmits,
+  defineProps,
+  PropType,
+  ref,
+  toRaw,
+  watch,
+} from 'vue';
+import { AppstoreOutlined, PushpinFilled } from '@ant-design/icons-vue';
+import { launcherConfig } from '../confOp';
+import {
+  LAUNCHER_CATEGORY_HEIGHT,
+  LAUNCHER_DIGIT_LIMIT,
+  LauncherMode,
+  launcherRowHeight,
+} from '@/common/utils/getWindowHeight';
+import {
+  SEARCH_CATEGORIES,
+  ResultCategory,
+  SearchCategory,
+} from '@/common/utils/launcherCategories';
 
-const path = window.require('path');
-const remote = window.require('@electron/remote');
+type HistoryLogos = ReadonlyMap<string, string | undefined>;
+
+interface LauncherItem {
+  name: string;
+  resultCategory?: ResultCategory;
+  icon?: string;
+  logo?: string;
+  originName?: string;
+  pluginType?: string;
+  cmd?: unknown;
+  pluginName?: string;
+  _name?: string;
+  desc?: string;
+  description?: string;
+  feature?: { explain?: string };
+  match?: [number, number] | false;
+  pin?: boolean;
+}
 
 declare const __static: string;
 
-const config: any = ref(localConfig.getConfig());
-
-const props: any = defineProps({
-  searchValue: {
-    type: [String, Number],
-    default: '',
-  },
-  options: {
-    type: Array,
-    default: (() => [])(),
-  },
-  currentSelect: {
-    type: Number,
-    default: 0,
-  },
-  currentPlugin: {},
-  pluginHistory: (() => [])(),
-  clipboardFile: (() => [])(),
+const props = defineProps({
+  items: { type: Array as PropType<LauncherItem[]>, required: true },
+  pluginHistory: { type: Array as PropType<LauncherItem[]>, required: true },
+  historyLogos: { type: Object as PropType<HistoryLogos>, required: true },
+  isHistory: Boolean,
+  showCategories: Boolean,
+  resultsReady: Boolean,
+  category: { type: String as PropType<SearchCategory>, default: 'all' },
+  mode: { type: String as PropType<LauncherMode>, required: true },
+  columns: { type: Number, required: true },
+  searchValue: { type: [String, Number], default: '' },
+  currentSelect: { type: Number, default: 0 },
 });
-
-const emit = defineEmits(['choosePlugin', 'setPluginHistory']);
-
-const renderTitle = (title, match) => {
-  if (typeof title !== 'string') return;
-  if (!props.searchValue || !match) return title;
-  const result = title.substring(match[0], match[1] + 1);
-  return `<div>${title.substring(
-    0,
-    match[0]
-  )}<span style='color: var(--ant-error-color)'>${result}</span>${title.substring(
-    match[1] + 1,
-    title.length
-  )}</div>`;
-};
-
-const renderDesc = (desc = '') => {
-  if (desc.length > 80) {
-    return `${desc.substr(0, 63)}...${desc.substr(
-      desc.length - 14,
-      desc.length
-    )}`;
-  }
-  return desc;
-};
-
-const sort = (options) => {
-  for (let i = 0; i < options.length; i++) {
-    for (let j = i + 1; j < options.length; j++) {
-      if (options[j].zIndex > options[i].zIndex) {
-        let temp = options[i];
-        options[i] = options[j];
-        options[j] = temp;
+const emit = defineEmits(['choosePlugin', 'setPluginHistory', 'selectCategory']);
+const isMac = window.rubick.isMacOs();
+const { Menu } = window.require('@electron/remote');
+const path = window.require('path');
+const viewport = ref<HTMLElement | null>(null);
+const copy = computed(() =>
+  launcherConfig.value.perf.common.lang === 'en-US'
+    ? {
+        filterLabel: 'Filter search results',
+        categories: { all: 'All', app: 'Apps', file: 'Files', folder: 'Folders', plugin: 'Plugins' },
+        empty: {
+          all: 'No matches. Try a different search.',
+          app: 'No matching apps.',
+          file: 'No matching files. Add a file in Preferences → Local launch.',
+          folder: 'No matching folders. Add a folder in Local launch or enter a path starting with /.',
+          plugin: 'No matching plugin commands.',
+        },
+        history: 'Recently used',
+        results: 'Search results',
+        pinned: 'Pinned',
+        remove: 'Remove from recent items',
+        pin: 'Pin to launcher',
+        unpin: 'Unpin from launcher',
       }
-    }
+    : {
+        filterLabel: '筛选搜索结果',
+        categories: { all: '全部', app: '应用', file: '文件', folder: '文件夹', plugin: '插件' },
+        empty: {
+          all: '没有匹配结果，换个关键词试试。',
+          app: '没有匹配的应用。',
+          file: '没有匹配的文件。可在「偏好设置 → 本地启动」添加文件。',
+          folder: '没有匹配的文件夹。可在「本地启动」添加文件夹，或输入以 / 开头的路径。',
+          plugin: '没有匹配的插件指令。',
+        },
+        history: '最近使用',
+        results: '搜索结果',
+        pinned: '已固定',
+        remove: '从使用记录中删除',
+        pin: '固定到搜索面板',
+        unpin: '从搜索面板取消固定',
+      }
+);
+
+const itemIcon = (item: LauncherItem) => {
+  const name = item.originName || item.name;
+  // Recent items can still point to an ASAR removed by reimport.
+  if (props.isHistory && item.pluginType !== 'app' && props.historyLogos.has(name)) {
+    return props.historyLogos.get(name);
   }
-  return options.slice(0, 20);
+  return item.icon || item.logo;
 };
 
-const openPlugin = (item) => {
-  emit('choosePlugin', item);
-};
+const entries = computed(() =>
+  props.items.map((item, index) => ({
+    item,
+    icon: itemIcon(item),
+    name: props.isHistory
+      ? (typeof item.cmd === 'string' && item.cmd) ||
+        item.pluginName ||
+        item._name ||
+        item.name
+      : item.name,
+    description: item.desc || item.feature?.explain || item.description || '',
+    match:
+      !props.isHistory && props.searchValue && Array.isArray(item.match)
+        ? item.match
+        : null,
+    shortcut:
+      index < LAUNCHER_DIGIT_LIMIT
+        ? `${isMac ? '⌘' : 'Ctrl+'}${index + 1}`
+        : '',
+  }))
+);
 
-const menuState: any = reactive({
-  plugin: null,
-});
-let mainMenus;
+watch(
+  [() => props.items, () => props.currentSelect],
+  () => {
+    viewport.value
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: 'nearest' });
+  },
+  { flush: 'post' }
+);
 
-const openMenu = (e, item) => {
-  const pinToMain = mainMenus.getMenuItemById('pinToMain');
-  const unpinFromMain = mainMenus.getMenuItemById('unpinFromMain');
-  pinToMain.visible = !item.pin;
-  unpinFromMain.visible = item.pin;
-  mainMenus.popup({
-    x: e.pageX,
-    y: e.pageY,
-  });
-  menuState.plugin = item;
-};
-
-const initMainCmdMenus = () => {
-  const menu = [
+const openMenu = (event: MouseEvent, item: LauncherItem) => {
+  if (!props.isHistory) return;
+  event.preventDefault();
+  const icon = (name: string) => path.join(__static, 'icons', `${name}@2x.png`);
+  Menu.buildFromTemplate([
     {
-      id: 'removeRecentCmd',
-      label: '从"使用记录"中删除',
-      icon: path.join(__static, 'icons', 'delete@2x.png'),
-      click: () => {
-        const history = props.pluginHistory.filter((item) => item.name !== menuState.plugin.name);
-        emit('setPluginHistory', toRaw(history));
-      },
+      label: copy.value.remove,
+      icon: icon('delete'),
+      click: () =>
+        emit(
+          'setPluginHistory',
+          props.pluginHistory
+            .filter((entry) => entry.name !== item.name)
+            .map(toRaw)
+        ),
     },
     {
-      id: 'pinToMain',
-      label: '固定到"搜索面板"',
-      icon: path.join(__static, 'icons', 'pin@2x.png'),
-      click: () => {
-        const history = props.pluginHistory.map((item) => {
-          if (item.name === menuState.plugin.name) {
-            item.pin = true;
-          }
-          return item;
-        });
-        emit('setPluginHistory', toRaw(history));
-      },
+      label: item.pin ? copy.value.unpin : copy.value.pin,
+      icon: icon(item.pin ? 'unpin' : 'pin'),
+      click: () =>
+        emit(
+          'setPluginHistory',
+          props.pluginHistory.map((entry) =>
+            entry.name === item.name
+              ? { ...toRaw(entry), pin: !item.pin }
+              : toRaw(entry)
+          )
+        ),
     },
-    {
-      id: 'unpinFromMain',
-      label: '从"搜索面板"取消固定',
-      icon: path.join(__static, 'icons', 'unpin@2x.png'),
-      click: () => {
-        const history = props.pluginHistory.map((item) => {
-          if (item.name === menuState.plugin.name) {
-            item.pin = false;
-          }
-          return item;
-        });
-        emit('setPluginHistory', toRaw(history));
-      },
-    },
-  ];
-  mainMenus = remote.Menu.buildFromTemplate(menu);
+  ]).popup({ x: event.clientX, y: event.clientY });
 };
-
-initMainCmdMenus();
 </script>
 
-<style lang="less">
-.ellpise {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-}
-
-.contextmenu {
-  margin: 0;
-  background: #fff;
-  z-index: 3000;
-  position: absolute;
-  list-style-type: none;
-  padding: 5px 0;
-  border-radius: 4px;
-  font-size: 12px;
-  font-weight: 400;
-  color: #333;
-  box-shadow: 2px 2px 3px 0 rgba(0, 0, 0, 0.3);
-}
-
+<style lang="less" scoped>
 .options {
   position: absolute;
-  top: 60px;
-  left: 0;
-  width: 100%;
+  inset: 60px 0 0;
   z-index: 99;
-  max-height: calc(~'100vh - 60px');
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--color-body-bg);
-  .history-plugins {
-    width: 100%;
-    border-top: 1px dashed var(--color-border-light);
-    box-sizing: border-box;
-    .history-item {
-      cursor: pointer;
-      box-sizing: border-box;
-      height: 69px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-direction: column;
-      color: var(--color-text-content);
-      border-right: 1px dashed var(--color-border-light);
-      position: relative;
-      .badge {
-        position: absolute;
-        top: 2px;
-        right: 2px;
-        width: 0;
-        height: 0;
-        border-radius: 4px;
-        border-top: 6px solid var(--ant-primary-4);
-        border-right: 6px solid var(--ant-primary-4);
-        border-left: 6px solid transparent;
-        border-bottom: 6px solid transparent;
-      }
-      &.active {
-        background: var(--color-list-hover);
-      }
-    }
-    .name {
-      font-size: 12px;
-      margin-top: 4px;
-      width: 100%;
-      text-align: center;
-    }
+}
+.category-strip {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 0 16px;
+  border-top: 1px solid var(--color-border-light);
+  overflow-x: auto;
+}
+.category-chip {
+  flex: none;
+  height: 25px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--color-list-hover);
+  color: var(--color-text-desc);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  &:hover { color: var(--color-text-primary); }
+  &[aria-pressed='true'] {
+    background: var(--color-text-primary);
+    color: var(--color-body-bg);
+    font-weight: 600;
   }
-  .op-item {
-    padding: 0 10px;
-    height: 70px;
-    line-height: 50px;
-    max-height: 500px;
-    overflow: auto;
-    background: var(--color-body-bg);
-    color: var(--color-text-content);
-    border-color: var(--color-border-light);
-    border-bottom: 1px solid var(--color-border-light) !important;
-    &.active {
-      background: var(--color-list-hover);
-    }
-    .ant-list-item-meta-title {
-      color: var(--color-text-content);
-    }
-    .ant-list-item-meta-description {
-      color: var(--color-text-desc);
-    }
+  &:focus-visible {
+    outline: 2px solid var(--ant-primary-color);
+    outline-offset: 2px;
+  }
+}
+.category-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  overflow: auto;
+  margin: 0;
+  padding: 4px 16px;
+  border-top: 1px solid var(--color-border-light);
+  color: var(--color-text-desc);
+  font-size: 13px;
+}
+.launcher-results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: repeat(var(--launcher-columns), minmax(0, 1fr));
+  grid-auto-rows: var(--launcher-row-height);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-border-light);
+}
+.result-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--color-border-light);
+  color: var(--color-text-content);
+  cursor: pointer;
+  user-select: none;
+  &:hover,
+  &[aria-selected='true'] {
+    background: var(--color-list-hover);
+    color: var(--color-text-primary);
+  }
+}
+.result-icon {
+  flex: 0 0 auto;
+  background: transparent;
+  border-radius: 6px;
+  &:not(.ant-avatar-image) {
+    background: var(--color-menu-bg);
+    color: var(--color-text-desc);
+  }
+}
+.result-copy {
+  flex: 1;
+  min-width: 0;
+}
+.result-name,
+.result-description {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.4;
+}
+.result-name {
+  font-size: 16px;
+  mark {
+    padding: 0;
+    color: inherit;
+    background: transparent;
+    font-weight: 700;
+  }
+}
+.result-description {
+  color: var(--color-text-desc);
+  font-size: 14px;
+}
+.result-kind,
+.result-shortcut,
+.result-pin {
+  flex: 0 0 auto;
+  color: var(--color-text-desc);
+  font-size: 12px;
+}
+.result-shortcut {
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--color-border-light);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+.mode-icons {
+  border-top-style: dashed;
+  .result-option {
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    padding: 0 6px;
+    text-align: center;
+    border-inline-end: 1px dashed var(--color-border-light);
+    border-bottom: 0;
+  }
+  .result-copy {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .result-name {
+    font-size: 13px;
+  }
+  .result-pin {
+    position: absolute;
+    inset: 5px 5px auto auto;
   }
 }
 </style>

@@ -1,3 +1,6 @@
+import { DEFAULT_DETACH_SHORTCUT } from '../utils/launcherShortcuts';
+import { DEFAULT_TIME_LIMIT_SECONDS } from '../utils/launcherMemory';
+
 export default {
   version: 7,
   perf: {
@@ -14,7 +17,7 @@ export default {
     },
     shortCut: {
       showAndHidden: 'Option+R',
-      separate: 'Ctrl+D',
+      separate: DEFAULT_DETACH_SHORTCUT,
       quit: 'Shift+Escape',
       capture: 'Ctrl+Shift+A',
     },
@@ -23,9 +26,14 @@ export default {
       space: true,
       hideOnBlur: true,
       autoPast: false,
+      clipboardAutoPasteSeconds: DEFAULT_TIME_LIMIT_SECONDS,
+      rememberSearchInput: true,
+      searchInputMemorySeconds: DEFAULT_TIME_LIMIT_SECONDS,
       darkMode: false,
       guide: false,
       history: true,
+      launcherMode: 'icons',
+      launcherSpringDrag: true,
       lang: 'zh-CN',
     },
     local: {

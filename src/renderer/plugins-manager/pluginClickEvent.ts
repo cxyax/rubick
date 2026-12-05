@@ -1,5 +1,7 @@
 import { PLUGIN_INSTALL_DIR as baseDir } from '@/common/constans/renderer';
 import path from 'path';
+import { pathToFileURL } from 'url';
+import { commandLabel } from '@/common/utils/pluginCommands';
 import { toRaw } from 'vue';
 import commonConst from '@/common/utils/commonConst';
 
@@ -14,8 +16,11 @@ export default function pluginClickEvent({
   const pluginPath = path.resolve(baseDir, 'node_modules', plugin.name);
   const pluginDist = {
     ...toRaw(plugin),
-    indexPath: `file://${path.join(pluginPath, './', plugin.main || '')}`,
-    cmd: cmd.label || cmd,
+    indexPath:
+      plugin.source === 'utools'
+        ? undefined
+        : pathToFileURL(path.join(pluginPath, plugin.main || '')).href,
+    cmd: commandLabel(cmd),
     feature: fe,
     ext,
   };

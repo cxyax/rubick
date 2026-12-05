@@ -1,12 +1,52 @@
 /** 管理 Rubick 已安装插件的登记、更新、卸载与外部插件导入。 */
 import path from 'path';
 import fs from 'fs';
+import { shell } from 'electron';
 import { PluginHandler } from '@/core';
 import { PLUGIN_INSTALL_DIR as baseDir } from '@/common/constans/main';
 import API from '@/main/common/api';
-import { importFromUtools, removeImportedUtoolsPlugin } from './importUtools';
+import {
+  importFromUtools,
+  removeImportedUtoolsPlugin,
+  scanUtoolsPlugins,
+} from './importUtools';
+import {
+  getUtoolsPluginFolder,
+  resolvePluginResource,
+} from './pluginResources';
+
+import { retainDynamicFeatures } from './quickLaunch';
 
 const configPath = path.join(baseDir, './rubick-local-plugin.json');
+
+function writeRegistry(entries) {
+  const pending = configPath + '.tmp';
+  try {
+    fs.writeFileSync(pending, JSON.stringify(entries));
+    fs.renameSync(pending, configPath);
+  } catch (error) {
+    try { fs.rmSync(pending, { force: true }); } catch { /* Keep the original error. */ }
+    throw error;
+  }
+  global.LOCAL_PLUGINS.PLUGINS = entries;
+}
+
+function saveImportedPlugin(plugin, replacing: boolean) {
+  const entries = global.LOCAL_PLUGINS.getLocalPlugins();
+  const existing = entries.find((entry) => entry.name === plugin.name);
+  if (replacing ? existing?.source !== 'utools' || existing.sourcePluginName !== plugin.sourcePluginName : !!existing) {
+    throw new Error('Rubick 的安装状态已变化，请重新扫描');
+  }
+  if (replacing) {
+    const updated = {
+      ...plugin,
+      features: retainDynamicFeatures(plugin.features, existing.features),
+    };
+    writeRegistry(entries.map((entry) => entry.name === plugin.name ? updated : entry));
+  } else {
+    writeRegistry([plugin, ...entries]);
+  }
+}
 
 let registry;
 let pluginInstance;
@@ -101,19 +141,29 @@ global.LOCAL_PLUGINS = {
     }
   },
   updatePlugin(plugin) {
-    global.LOCAL_PLUGINS.PLUGINS = global.LOCAL_PLUGINS.PLUGINS.map(
-      (origin) => {
-        if (origin.name === plugin.name) {
-          return plugin;
-        }
-        return origin;
-      }
-    );
-    fs.writeFileSync(configPath, JSON.stringify(global.LOCAL_PLUGINS.PLUGINS));
+    writeRegistry(global.LOCAL_PLUGINS.getLocalPlugins().map(
+      (origin) => origin.name === plugin.name ? plugin : origin
+    ));
   },
-  /** 导入本机 uTools 的已安装插件副本。 */
-  async importFromUtools() {
-    return importFromUtools((plugin) => global.LOCAL_PLUGINS.addPlugin(plugin));
+  scanUtoolsPlugins,
+  async importFromUtools(ids: string[], reimportIds?: string[]) {
+    return importFromUtools(ids, saveImportedPlugin, reimportIds, (name) =>
+      API.isPluginRunning(name)
+    );
+  },
+  async openPluginFolder(name: string) {
+    const plugin = global.LOCAL_PLUGINS.getLocalPlugins().find(
+      (item) => item.name === name
+    );
+    if (!plugin) throw new Error('插件未安装');
+    const folder =
+      plugin.source === 'utools'
+        ? getUtoolsPluginFolder(baseDir, name)
+        : resolvePluginResource(path.join(baseDir, 'node_modules'), name);
+    if (!(await fs.promises.stat(folder).catch(() => null))?.isDirectory()) {
+      throw new Error('未找到插件文件夹');
+    }
+    return shell.openPath(folder);
   },
   async deletePlugin(plugin) {
     if (plugin.source === 'utools') {

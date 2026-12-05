@@ -1,155 +1,92 @@
 <template>
-  <div class="user-info">
-    <div class="settings-container">
-      <div class="setting-item">
-        <div class="title">
-          {{ $t('feature.settings.account.themeColor') }}
-        </div>
-        <div class="settings-item-li">
-          <a-radio-group @change="changeTheme" v-model:value="theme" button-style="solid">
-            <a-radio-button value="SPRING">{{ $t('feature.settings.account.spring') }}</a-radio-button>
-            <a-radio-button value="SUMMER">{{ $t('feature.settings.account.summer') }}</a-radio-button>
-            <a-radio-button value="AUTUMN">{{ $t('feature.settings.account.autumn') }}</a-radio-button>
-            <a-radio-button value="WINTER">{{ $t('feature.settings.account.winter') }}</a-radio-button>
-          </a-radio-group>
-        </div>
-      </div>
-      <div class="setting-item">
-        <div class="title">
-          {{ $t('feature.settings.account.personalized') }}
-        </div>
-        <div class="settings-item-li">
-          <div class="label">
-            {{ $t('feature.settings.account.greeting') }}
-          </div>
-          <a-input v-model:value="custom.placeholder" class="value"></a-input>
-        </div>
-        <div class="settings-item-li">
-          <div class="label">
-            {{ $t('feature.settings.account.name') }}
-          </div>
-          <a-input v-model:value="custom.username" class="value"></a-input>
-        </div>
-        <div class="settings-item-li">
-          <div class="label">
-            {{ $t('feature.settings.account.logo') }}
-          </div>
-          <div class="img-container">
-            <img class="custom-img" :src="custom.logo" />
-            <a-button class="btn" @click="changeLogo" shape="round" size="small" type="primary">
-              {{ $t('feature.settings.account.replace') }}
-            </a-button>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
+  <SettingsSection :title="$t('feature.settings.account.themeColor')">
+    <SettingsRow
+      :label="$t('feature.settings.account.preset')"
+      for-id="settings-theme"
+      field
+    >
+      <a-select
+        id="settings-theme"
+        dropdown-class-name="settings-dropdown"
+        :value="custom.theme"
+        :options="presets"
+        @change="changeTheme"
+      />
+    </SettingsRow>
+  </SettingsSection>
+  <SettingsSection :title="$t('feature.settings.account.personalized')">
+    <SettingsRow
+      :label="$t('feature.settings.account.greeting')"
+      for-id="settings-greeting"
+      field
+    >
+      <a-input id="settings-greeting" v-model:value="custom.placeholder" />
+    </SettingsRow>
+    <SettingsRow
+      :label="$t('feature.settings.account.name')"
+      for-id="settings-name"
+      field
+    >
+      <a-input id="settings-name" v-model:value="custom.username" />
+    </SettingsRow>
+    <SettingsRow :label="$t('feature.settings.account.logo')">
+      <PluginIcon class="settings-avatar" :src="custom.logo" />
+      <a-button @click="changeLogo">
+        {{ $t('feature.settings.account.replace') }}
+      </a-button>
+    </SettingsRow>
+  </SettingsSection>
 </template>
 
 <script setup>
-import { reactive, toRefs, watch, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import debounce from 'lodash.debounce';
 import localConfig from '@/confOp';
 import * as Themes from '@/assets/constans';
+import PluginIcon from '@/components/PluginIcon.vue';
+import SettingsSection from './SettingsSection.vue';
+import SettingsRow from './SettingsRow.vue';
+
+const { t } = useI18n();
 const { ipcRenderer } = window.require('electron');
-
-const state = reactive({
-  custom: {},
-});
-
-const { perf } = localConfig.getConfig();
-
-const theme = ref(perf.custom.theme);
-
-state.custom = perf.custom || {};
-
+const custom = ref(localConfig.getConfig().perf.custom || {});
+const presets = computed(() =>
+  ['SPRING', 'SUMMER', 'AUTUMN', 'WINTER'].map((value) => ({
+    value,
+    label: t('feature.settings.account.' + value.toLowerCase()),
+  }))
+);
 const setConfig = debounce(() => {
   const { perf } = localConfig.getConfig();
-
   localConfig.setConfig(
-    JSON.parse(
-      JSON.stringify({
-        perf: {
-          ...perf,
-          custom: state.custom,
-        },
-      })
-    )
+    JSON.parse(JSON.stringify({ perf: { ...perf, custom: custom.value } }))
   );
   ipcRenderer.send('re-register');
 }, 500);
-
-watch(state, setConfig);
-const { custom } = toRefs(state);
+watch(custom, setConfig, { deep: true, flush: 'sync' });
+onBeforeUnmount(() => setConfig.flush());
 
 const changeLogo = () => {
-  const [logoPath] = window.rubick.showOpenDialog({
-    title: '请选择 logo 路径',
-    filters: [{ name: 'images', extensions: ['png'] }],
-    properties: ['openFile'],
-  });
-  state.custom.logo = `file://${logoPath}`;
+  const [logoPath] =
+    window.rubick.showOpenDialog({
+      title: t('feature.settings.account.chooseLogo'),
+      filters: [{ name: 'PNG', extensions: ['png'] }],
+      properties: ['openFile'],
+    }) || [];
+  if (logoPath) {
+    custom.value.logo = window.require('url').pathToFileURL(logoPath).href;
+    setConfig.flush();
+  }
 };
-
-const changeTheme = () => {
-  state.custom = {
-    ...state.custom,
-    ...Themes[theme.value],
-  };
+const changeTheme = (preset) => {
+  custom.value = { ...custom.value, ...Themes[preset] };
+  setConfig.flush();
 };
-
-// const reset = () => {
-//   Modal.warning({
-//     title: '确定恢复默认设置吗？',
-//     content: '回复后之前的设置将会被清空',
-//     onOk() {
-//       const defaultcustom = remote.getGlobal('OP_CONFIG').getDefaultConfig()
-//         .perf.custom;
-//       state.custom = JSON.parse(JSON.stringify(defaultcustom));
-//     },
-//   });
-// };
 </script>
 
-<style lang="less">
-.ant-radio-button-wrapper {
-  background: var(--color-body-bg);
-  color: var(--color-text-content);
-}
-.user-info-result {
-  padding: 0;
-  .theme-preview {
-    width: 20px;
-    height: 20px;
-    border-radius: 100%;
-  }
-  &.ant-result {
-    padding: 24px;
-  }
-  .icon {
-    font-size: 48px;
-  }
-  .ant-result-icon {
-    margin-bottom: 12px;
-  }
-  .ant-result-title {
-    font-size: 18px;
-  }
-}
-.img-container {
-  width: 300px;
-  .btn {
-    margin-left: 10px;
-    font-size: 12px;
-  }
-}
-.custom-img {
-  width: 60px;
-  height: 60px;
-}
-.footer-btn {
-  text-align: right;
-  border-top: 1px dashed #ddd;
-  padding-top: 12px;
+<style scoped>
+.settings-avatar {
+  --plugin-icon-size: 36px;
 }
 </style>

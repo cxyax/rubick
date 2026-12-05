@@ -1,264 +1,268 @@
 <template>
-  <div class="main-container">
-    <div class="left-menu">
-      <a-menu
-        @select="({ key }) => changeMenu(key)"
-        :selectedKeys="active"
-        mode="vertical"
+  <div class="management">
+    <aside class="sidebar" :aria-label="$t('feature.center.title')">
+      <nav class="sidebar-nav" :aria-label="$t('feature.market.title')">
+        <router-link
+          :to="{ name: 'finder' }"
+          :class="['nav-item', { selected: route.meta.market }]"
+        >
+          <AppstoreOutlined aria-hidden="true" />
+          <span>{{ $t('feature.market.title') }}</span>
+        </router-link>
+        <router-link
+          :to="{ name: 'installed' }"
+          class="nav-item"
+          exact-active-class="selected"
+        >
+          <UnorderedListOutlined aria-hidden="true" />
+          <span>{{ $t('feature.center.allFeatures') }}</span>
+        </router-link>
+      </nav>
+
+      <div class="installed-heading" id="installed-heading">
+        <span>{{ $t('feature.installed.library') }}</span>
+        <span class="installed-count">({{ plugins.length }})</span>
+      </div>
+      <nav class="installed-nav" aria-labelledby="installed-heading">
+        <router-link
+          v-for="plugin in plugins"
+          :key="plugin.name"
+          :to="{ name: 'plugin', params: { plugin: plugin.name } }"
+          class="nav-item plugin-link"
+          exact-active-class="selected"
+          :title="plugin.pluginName || plugin.name"
+        >
+          <PluginIcon :src="plugin.logo" />
+          <span>{{ plugin.pluginName || plugin.name }}</span>
+        </router-link>
+        <p v-if="!plugins.length" class="sidebar-empty">
+          {{ $t('feature.installed.tips1') }}
+        </p>
+      </nav>
+      <router-link
+        :to="{ name: 'import' }"
+        class="nav-item import-link"
+        exact-active-class="selected"
       >
-        <a-menu-item key="finder">
-          <template #icon>
-            <StarOutlined style="font-size: 16px" />
-          </template>
-          {{ $t('feature.market.explore') }}
-        </a-menu-item>
-        <a-menu-item key="worker">
-          <template #icon>
-            <SendOutlined style="transform: rotate(-45deg); font-size: 16px" />
-          </template>
-          {{ $t('feature.market.efficiency') }}
-        </a-menu-item>
-        <a-menu-item key="tools">
-          <template #icon>
-            <SearchOutlined style="font-size: 16px" />
-          </template>
-          {{ $t('feature.market.searchTool') }}
-        </a-menu-item>
-        <a-menu-item key="image">
-          <template #icon>
-            <FileImageOutlined style="font-size: 16px" />
-          </template>
-          {{ $t('feature.market.imageTool') }}
-        </a-menu-item>
-        <a-menu-item key="devPlugin">
-          <template #icon>
-            <CodeOutlined style="font-size: 16px" />
-          </template>
-          {{ $t('feature.market.developTool') }}
-        </a-menu-item>
-        <a-menu-item key="system">
-          <template #icon>
-            <DatabaseOutlined style="font-size: 16px" />
-          </template>
-          {{ $t('feature.market.systemTool') }}
-        </a-menu-item>
-        <a-menu-item key="localPlugin">
-          <template #icon>
-            <ApiOutlined style="font-size: 16px" />
-          </template>
-          {{ $t('feature.market.localPlugin') }}
-        </a-menu-item>
-        <a-sub-menu class="user-info">
-          <template #icon>
-            <a-avatar :size="32">
-              <template #icon>
-                <img :src="perf.custom.logo" />
-              </template>
-            </a-avatar>
-          </template>
-          <template #title>{{ perf.custom.username }}</template>
-          <a-menu-item key="settings">
-            <template #icon>
-              <SettingOutlined />
-            </template>
-            {{ $t('feature.settings.title') }}
-          </a-menu-item>
-          <a-menu-item key="installed">
-            <template #icon>
-              <HeartOutlined />
-            </template>
-            {{ $t('feature.installed.title') }}
-          </a-menu-item>
-          <a-menu-item key="dev">
-            <template #icon>
-              <BugOutlined />
-            </template>
-            {{ $t('feature.dev.title') }}
-          </a-menu-item>
-        </a-sub-menu>
-      </a-menu>
-    </div>
-    <div
-      :class="
-        [
-          'finder',
-          'result',
-          'devPlugin',
-          'image',
-          'tools',
-          'worker',
-          'system',
-          'localPlugin',
-        ].includes(active[0])
-          ? 'container'
-          : 'more'
-      "
-    >
-      <keep-alive>
-        <router-view />
-      </keep-alive>
-    </div>
+        <ImportOutlined aria-hidden="true" />
+        <span>{{ $t('feature.installed.importFromSoftware') }}</span>
+      </router-link>
+      <footer class="sidebar-footer">
+        <router-link
+          :to="{ name: 'settings' }"
+          class="nav-item profile"
+          exact-active-class="selected"
+          :title="$t('feature.center.preferences')"
+        >
+          <PluginIcon :src="perf.custom.logo" />
+          <span>{{ $t('feature.center.preferences') }}</span>
+        </router-link>
+        <router-link
+          :to="{ name: 'dev' }"
+          class="nav-item developer"
+          exact-active-class="selected"
+          :aria-label="$t('feature.dev.title')"
+          :title="$t('feature.dev.title')"
+        >
+          <CodeOutlined />
+        </router-link>
+      </footer>
+    </aside>
+
+    <main class="workspace" ref="workspace">
+      <router-view />
+    </main>
   </div>
 </template>
 
-<script setup lang="ts">
-import { computed } from 'vue';
-import { useRouter } from 'vue-router';
-import {
-  StarOutlined,
-  SendOutlined,
-  SearchOutlined,
-  FileImageOutlined,
-  DatabaseOutlined,
-  CodeOutlined,
-  SettingOutlined,
-  HeartOutlined,
-  BugOutlined,
-  ApiOutlined,
-} from '@ant-design/icons-vue';
+<script setup>
+import { computed, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { useStore } from 'vuex';
+import { useI18n } from 'vue-i18n';
+import {
+  AppstoreOutlined,
+  CodeOutlined,
+  ImportOutlined,
+  UnorderedListOutlined,
+} from '@ant-design/icons-vue';
 import localConfig from '@/confOp';
+import PluginIcon from '@/components/PluginIcon.vue';
 
 const store = useStore();
+const { t } = useI18n();
 const router = useRouter();
-const active = computed(() => store.state.active);
+const route = useRoute();
+const workspace = ref(null);
 const { perf } = localConfig.getConfig();
+const plugins = computed(() => store.getters.installedPlugins);
+const isFeaturePage = computed(() =>
+  ['installed', 'plugin'].includes(route.name)
+);
+let category = 'finder';
 
-const changeMenu = (key: any) => {
-  store.commit('commonUpdate', { active: [key] });
-  router.push(key);
-};
-
-window.rubick.onPluginEnter(({ code }: { code: string }) => {
-  code = code === '已安装插件' ? 'installed' : code;
-  changeMenu(code);
-  store.commit('commonUpdate', { active: [code] });
+window.rubick.onPluginEnter(({ code = 'finder', plugin } = {}) => {
+  if (plugin && code === 'installed')
+    return router.replace({ name: 'plugin', params: { plugin } });
+  const name = code === '已安装插件' ? 'installed' : code;
+  return router.replace({ name: router.hasRoute(name) ? name : 'finder' });
 });
 
-window.rubick.setSubInput((e: any) => {
-  if (
-    [
-      'finder',
-      'result',
-      'devPlugin',
-      'image',
-      'tools',
-      'worker',
-      'system',
-    ].includes(active.value[0])
-  ) {
-    if (e.text) {
-      store.commit('setSearchValue', e.text);
-      router.push('result');
-    } else {
-      store.commit('commonUpdate', { active: ['finder'] });
-      router.push('finder');
-    }
-  }
-}, '搜索插件');
+const onSearch = ({ text }) => {
+  const query = text.trim();
+  store.commit('setSearchValue', query);
+  if (!route.meta.market) return;
+  if (query && route.name !== 'result') router.replace({ name: 'result' });
+  if (!query && route.name === 'result') router.replace({ name: category });
+};
 
-const init = () => store.dispatch('init');
-init();
+const placeholder = computed(() => {
+  const total = store.state.totalPlugins.length;
+  if (route.meta.market)
+    return total
+      ? t('feature.market.searchCount', { total })
+      : t('feature.market.search');
+  if (isFeaturePage.value) return t('feature.center.searchFeatures');
+  return t('feature.center.title');
+});
+
+watch(placeholder, (value) => window.rubick.setSubInput(onSearch, value), {
+  immediate: true,
+});
+watch(
+  () => route.fullPath,
+  () => {
+    if (route.meta.market && route.name !== 'result') category = route.name;
+    if (route.name !== 'result' && store.state.searchValue) {
+      store.commit('setSearchValue', '');
+      window.rubick.setSubInputValue('');
+    }
+    if (workspace.value) workspace.value.scrollTop = 0;
+  }
+);
+store.dispatch('init');
 </script>
-<style lang="less">
-.ant-menu-submenu-popup {
-  .ant-menu {
-    background: var(--color-body-bg2) !important;
-    height: 100%;
-    border-right: none;
-    .ant-menu-item,
-    .ant-menu-submenu,
-    .ant-menu-submenu-arrow {
-      color: var(--color-text-content);
-      &:active {
-        background: none;
-      }
-    }
-    .ant-menu-item-selected,
-    .ant-menu-submenu-selected {
-      background-color: var(--color-list-hover);
-      color: var(--ant-primary-color);
-      .ant-menu-submenu-arrow {
-        color: var(--ant-primary-color);
-      }
-      &:after {
-        display: none;
-      }
-    }
-  }
-}
-</style>
+
 <style lang="less" scoped>
-@import '~@/assets/common.less';
-* {
-  margin: 0;
-  padding: 0;
-}
-.main-container {
-  -webkit-app-region: no-drag;
+.management {
   display: flex;
-  background: var(--color-body-bg);
-  border-top: 1px solid var(--color-border-light);
   height: 100vh;
-  box-sizing: border-box;
-  align-items: flex-start;
-  width: 100%;
-  overflow: hidden;
+  border-top: 1px solid var(--color-border-light);
+  color: var(--color-text-primary);
+  background: var(--color-body-bg);
+  -webkit-app-region: no-drag;
+}
+.sidebar {
+  display: flex;
+  flex: 0 0 clamp(168px, 27vw, 224px);
+  flex-direction: column;
+  min-width: 0;
+  padding: 8px;
+  gap: 2px;
+  border-right: 1px solid var(--color-border-light);
   background: var(--color-menu-bg);
-  .search {
-    :deep(.ant-btn),
-    :deep(.ant-input),
-    :deep(.ant-input-group-addon) {
-      color: var(--ant-primary-color) !important;
-      background: var(--color-input-hover);
-      border-color: var(--color-border-light);
-    }
+}
+.sidebar-nav {
+  display: grid;
+  gap: 2px;
+}
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  min-width: 0;
+  padding: 4px 10px;
+  border-radius: 6px;
+  color: var(--color-text-content);
+  font-size: 13px;
+  text-decoration: none;
+  & > span:not(.plugin-icon, .anticon) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .container,
-  .more {
-    background: var(--color-body-bg);
-    width: calc(~'100% - 183px');
-    height: 100%;
-    box-sizing: border-box;
-    padding: 16px;
-    position: relative;
-    overflow: auto;
+  & > .anticon {
+    flex: 0 0 auto;
+    font-size: 16px;
+    color: var(--color-text-desc);
   }
-  .more {
-    background: var(--color-body-bg2);
+  &:hover,
+  &.selected {
+    background: var(--color-list-hover);
+    color: var(--color-text-primary);
   }
-  .left-menu {
-    padding: 16px;
-    position: relative;
-    height: 100vh;
-    :deep(.ant-menu) {
-      width: 100%;
-    }
-    :deep(.ant-menu-item) {
-      padding-left: 12px !important;
-      display: flex;
-      align-items: center;
-    }
-    :deep(.ant-menu-item-selected),
-    :deep(.ant-menu-submenu-selected) {
-      background-color: var(--color-list-hover);
-      border-radius: 6px;
-      color: var(--ant-primary-color);
-    }
-    :deep(.user-info) {
-      position: absolute;
-      bottom: 16px;
-      width: calc(100% - 32px);
-      .ant-menu-submenu-title {
-        padding: 0 32px 0 8px;
-        .ant-menu-title-content {
-          margin-left: 8px;
-        }
-      }
-    }
-    :deep(.ant-avatar) {
-      background: transparent;
-    }
+  &.selected {
+    font-weight: 600;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--ant-primary-color);
+    outline-offset: -2px;
+  }
+}
+.installed-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 10px 4px;
+  color: var(--color-text-desc);
+  font-size: 12px;
+}
+.installed-count {
+  font-variant-numeric: tabular-nums;
+}
+.installed-nav {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.plugin-link {
+  min-height: 35px;
+}
+.sidebar-empty {
+  margin: 7px 10px;
+  font-size: 13px;
+  color: var(--color-text-desc);
+}
+.import-link {
+  flex-shrink: 0;
+}
+.sidebar-footer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  border-top: 1px solid var(--color-border-light);
+  margin-top: 4px;
+  padding-top: 5px;
+  .profile {
+    flex: 1;
+    --plugin-icon-size: 28px;
+  }
+  .developer {
+    flex: 0 0 auto;
+    padding-inline: 9px;
+  }
+}
+.workspace {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px 18px;
+  scrollbar-width: thin;
+}
+@media (max-width: 580px) {
+  .sidebar {
+    flex-basis: 148px;
+  }
+  .workspace {
+    padding-inline: 12px;
+  }
+  .nav-item {
+    gap: 7px;
+    padding-inline: 6px;
   }
 }
 </style>

@@ -1,37 +1,50 @@
 <template>
-  <div class="file-container" @drop.prevent="dropFile" @dragenter="checkDrop" @dragover="checkDrop">
-    <a-alert message="可拖放文件夹到这里加入启动" type="info" show-icon />
-    <a-list item-layout="horizontal" :data-source="localStartList">
-      <template #renderItem="{ item }">
-        <a-list-item>
-          <template #actions>
-            <a key="list-loadmore-edit" @click="() => remove(item)">移除</a>
-          </template>
-          <a-list-item-meta :description="item.desc">
-            <template #title>
-              <div>
-                <span :class="item.del ? 'del-title' : ''">{{item.name}}</span>
-                <span v-if="item.del" class="has-del">文件不存在</span>
-              </div>
-            </template>
-            <template #avatar>
-              <a-avatar shape="square" :src="item.icon" />
-            </template>
-          </a-list-item-meta>
-        </a-list-item>
-      </template>
-    </a-list>
-  </div>
+  <SettingsSection
+    class="local-start-section"
+    :class="{ 'drop-target-active': dragging }"
+    :title="$t('feature.settings.localstart.title')"
+    :description="$t('feature.settings.localstart.hint')"
+    @dragenter.prevent="markDropTarget"
+    @dragover.prevent="markDropTarget"
+    @dragleave="leaveDropTarget"
+    @drop.prevent="dropFile"
+  >
+    <p v-if="!localStartList.length" class="settings-help settings-empty">
+      {{ $t('feature.settings.localstart.empty') }}
+    </p>
+    <div v-else>
+      <SettingsRow
+        v-for="(item, index) in localStartList"
+        :key="index"
+        class="settings-entry"
+        :label="item.name"
+        :description="item.desc"
+      >
+        <template #icon><PluginIcon :src="item.icon" /></template>
+        <template v-if="item.del" #detail>
+          <p class="settings-help missing-path">{{ $t('feature.settings.localstart.missing') }}</p>
+        </template>
+        <a-button :aria-label="$t('feature.settings.localstart.removeItem', { name: item.name })" @click="remove(item)">
+          {{ $t('feature.settings.actions.remove') }}
+        </a-button>
+      </SettingsRow>
+    </div>
+  </SettingsSection>
 </template>
 
 <script setup>
 import { ref } from 'vue';
+import PluginIcon from '@/components/PluginIcon.vue';
+import SettingsSection from './SettingsSection.vue';
+import SettingsRow from './SettingsRow.vue';
+
 const fs = window.require('fs');
 const process = window.require('process');
 
 const dbId = 'rubick-local-start-app';
 
 const localStartList = ref(window.rubick.dbStorage.getItem(dbId) || []);
+const dragging = ref(false);
 
 const checkFileExists = () => {
   localStartList.value = localStartList.value.map((plugin) => {
@@ -48,7 +61,8 @@ const checkFileExists = () => {
 checkFileExists();
 
 const dropFile = (e) => {
-  const files = Array.from(e.dataTransfer.files).map((file) => {
+  dragging.value = false;
+  const files = Array.from(e.dataTransfer.files).filter((file) => file.path).map((file) => {
     const action =
       process.platform === 'win32'
         ? `start "dummyclient" "${file.path}"`
@@ -66,10 +80,8 @@ const dropFile = (e) => {
     window.market.addLocalStartPlugin(plugin);
     return plugin;
   });
-  localStartList.value = [
-    ...localStartList.value,
-    ...files,
-  ];
+  if (!files.length) return;
+  localStartList.value = [...localStartList.value, ...files];
   window.rubick.dbStorage.setItem(
     dbId,
     JSON.parse(JSON.stringify(localStartList.value))
@@ -87,26 +99,26 @@ const remove = (item) => {
   window.market.removeLocalStartPlugin(JSON.parse(JSON.stringify(item)));
 };
 
-const checkDrop = (e) => {
-  e.preventDefault();
+const markDropTarget = (event) => {
+  if (event.dataTransfer.types.includes('Files')) dragging.value = true;
+};
+const leaveDropTarget = (event) => {
+  if (!event.currentTarget.contains(event.relatedTarget)) dragging.value = false;
 };
 </script>
 
-<style lang="less">
-.file-container {
-  box-sizing: border-box;
-  width: 100%;
-  overflow-x: hidden;
-  background: var(--color-body-bg);
-  height: calc(~'100vh - 180px');
-  .del-title {
-    text-decoration-line: line-through;
-    text-decoration-color: var(--ant-error-color);
-  }
-  .has-del {
-    color: var(--ant-error-color);
-    font-size: 12px;
-    margin-left: 6px;
-  }
+<style scoped>
+.local-start-section {
+  min-height: 116px;
+  align-content: start;
+  border-radius: 4px;
+}
+.drop-target-active {
+  outline: 2px dashed var(--ant-primary-color);
+  outline-offset: 6px;
+  background: var(--color-menu-bg);
+}
+.missing-path {
+  color: var(--settings-danger);
 }
 </style>

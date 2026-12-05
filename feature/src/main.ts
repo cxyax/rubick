@@ -24,6 +24,7 @@ import {
   Modal,
   Upload,
   Result,
+  Skeleton,
   Spin,
 } from 'ant-design-vue';
 import App from './App.vue';
@@ -75,6 +76,7 @@ createApp(App)
   .use(Drawer)
   .use(Modal)
   .use(Result)
+  .use(Skeleton)
   .use(Spin)
   .use(Upload)
   .use(Popconfirm)

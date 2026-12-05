@@ -25,9 +25,10 @@ const winPosition = {
       y: winPosition.y,
     };
   },
-  setPosition(x: number, y: number): void {
+  setPosition(x: number, y: number, displayId: number): void {
     winPosition.x = x;
     winPosition.y = y;
+    winPosition.id = displayId;
   },
 };
 

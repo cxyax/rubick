@@ -1,46 +1,39 @@
 import { ipcRenderer } from 'electron';
+import { onBeforeUnmount } from 'vue';
 
-const useDrag = () => {
-  let animationId: number;
-  let mouseX: number;
-  let mouseY: number;
-  let clientWidth = 0;
-  let clientHeight = 0;
-  let draggable = true;
+export default function useDrag() {
+  let active: { id: number; surface: HTMLElement } | undefined;
 
-  const onMouseDown = (e) => {
-    // 右击不移动
-    if (e.button === 2) return;
-    draggable = true;
-    mouseX = e.clientX;
-    mouseY = e.clientY;
-    if (Math.abs(document.body.clientWidth - clientWidth) > 5) {
-      clientWidth = document.body.clientWidth;
-    }
-    if (Math.abs(document.body.clientHeight - clientHeight) > 5) {
-      clientHeight = document.body.clientHeight;
-    }
-    document.addEventListener('mouseup', onMouseUp);
-    animationId = requestAnimationFrame(moveWindow);
+  const end = (phase: 'finish' | 'cancel') => {
+    const pointer = active;
+    if (!pointer) return;
+    active = undefined;
+    document.removeEventListener('pointerup', onUp);
+    document.removeEventListener('pointercancel', onCancel);
+    pointer.surface.removeEventListener('lostpointercapture', onCancel);
+    window.removeEventListener('blur', onBlur);
+    if (pointer.surface.hasPointerCapture(pointer.id)) pointer.surface.releasePointerCapture(pointer.id);
+    ipcRenderer.send('launcher:drag', phase);
+  };
+  const onUp = (event: PointerEvent) => { if (active?.id === event.pointerId) end('finish'); };
+  const onCancel = (event: PointerEvent) => { if (active?.id === event.pointerId) end('cancel'); };
+  const onBlur = () => end('cancel');
+
+  const onPointerDown = (event: PointerEvent) => {
+    const target = event.target as Element;
+    const surface = target.closest<HTMLElement>('.rubick-select');
+    if (!surface || active || event.button !== 0 || !event.isPrimary ||
+        target.closest('input, textarea, button, a, select, [contenteditable], [role="button"]')) return;
+    try { surface.setPointerCapture(event.pointerId); } catch { return; }
+    event.preventDefault();
+    active = { id: event.pointerId, surface };
+    surface.addEventListener('lostpointercapture', onCancel);
+    document.addEventListener('pointerup', onUp);
+    document.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onBlur);
+    ipcRenderer.send('launcher:drag', 'start');
   };
 
-  const onMouseUp = () => {
-    draggable = false;
-    document.removeEventListener('mouseup', onMouseUp);
-    cancelAnimationFrame(animationId);
-  };
-
-  const moveWindow = () => {
-    ipcRenderer.send('msg-trigger', {
-      type: 'windowMoving',
-      data: { mouseX, mouseY, width: clientWidth, height: clientHeight },
-    });
-    if (draggable) animationId = requestAnimationFrame(moveWindow);
-  };
-
-  return {
-    onMouseDown,
-  };
-};
-
-export default useDrag;
+  onBeforeUnmount(onBlur);
+  return { onPointerDown };
+}

@@ -3,15 +3,15 @@ import localConfig from '../common/initLocalConfig';
 import commonConst from '@/common/utils/commonConst';
 import path from 'path';
 import { WINDOW_MIN_HEIGHT } from '@/common/constans/common';
-import mainInstance from '@/main';
 export default () => {
   let win: any;
 
+  ipcMain.on('detach:service', (event, arg: { type: string }) => {
+    const target = BrowserWindow.fromWebContents(event.sender);
+    event.returnValue = target && operation[arg.type]?.(target);
+  });
+
   const init = async (pluginInfo, viewInfo, view) => {
-    ipcMain.on('detach:service', async (event, arg: { type: string }) => {
-      const data = await operation[arg.type]();
-      event.returnValue = data;
-    });
     const createWin = await createWindow(pluginInfo, viewInfo, view);
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     require('@electron/remote/main').enable(createWin.webContents);
@@ -51,7 +51,7 @@ export default () => {
       createWin.loadURL(`file://${path.join(__static, './detach/index.html')}`);
     }
     createWin.on('close', () => {
-      executeHooks('PluginOut', null);
+      executeHooks('PluginOut', pluginInfo.source === 'utools' ? true : undefined);
     });
     createWin.on('closed', () => {
       view.webContents?.destroy();
@@ -69,9 +69,11 @@ export default () => {
         createWin.webContents.executeJavaScript(
           `document.body.classList.add("dark");window.rubick.theme="dark"`
         );
-      view.setAutoResize({ width: true, height: true });
       createWin.setBrowserView(view);
-      view.inDetach = true;
+      const [width, height] = createWin.getContentSize();
+      view.setBounds({ x: 0, y: WINDOW_MIN_HEIGHT, width, height: Math.max(0, height - WINDOW_MIN_HEIGHT) });
+      view.setAutoResize({ width: true, height: true });
+      executeHooks('PluginDetach');
       createWin.webContents.executeJavaScript(
         `window.initDetach(${JSON.stringify(pluginInfo)})`
       );
@@ -138,21 +140,17 @@ export default () => {
       if (input.type !== 'keyDown') return;
       if (!(input.meta || input.control || input.shift || input.alt)) {
         if (input.key === 'Escape') {
-          operation.endFullScreen();
+          operation.endFullScreen(createWin);
         }
         return;
       }
     });
 
-    const executeHooks = (hook, data) => {
-      if (!view) return;
-      const evalJs = `console.log(window.rubick);if(window.rubick && window.rubick.hooks && typeof window.rubick.hooks.on${hook} === 'function' ) {
-          try {
-            window.rubick.hooks.on${hook}(${data ? JSON.stringify(data) : ''});
-          } catch(e) {console.log(e)}
-        }
-      `;
-      view.webContents.executeJavaScript(evalJs);
+    const executeHooks = (hook, data?) => {
+      if (!view || view.webContents.isDestroyed()) return;
+      view.webContents.executeJavaScript(
+        `window.rubick?.hooks?.on${hook}?.(${data === undefined ? '' : JSON.stringify(data)})`
+      ).catch(() => undefined);
     };
     return createWin;
   };
@@ -160,19 +158,10 @@ export default () => {
   const getWindow = () => win;
 
   const operation = {
-    minimize: () => {
-      win.focus();
-      win.minimize();
-    },
-    maximize: () => {
-      win.isMaximized() ? win.unmaximize() : win.maximize();
-    },
-    close: () => {
-      win.close();
-    },
-    endFullScreen: () => {
-      win.isFullScreen() && win.setFullScreen(false);
-    },
+    minimize: (target: BrowserWindow) => target.minimize(),
+    maximize: (target: BrowserWindow) => target.isMaximized() ? target.unmaximize() : target.maximize(),
+    close: (target: BrowserWindow) => target.close(),
+    endFullScreen: (target: BrowserWindow) => target.isFullScreen() && target.setFullScreen(false),
   };
 
   return {

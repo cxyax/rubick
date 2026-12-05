@@ -1,37 +1,42 @@
 import { createStore } from 'vuex';
 import request from '@/assets/request';
 
-const isDownload = (item: Market.Plugin, targets: any[]) => {
-  let isDownload = false;
-  targets.some((plugin) => {
-    if (plugin.name === item.name) {
-      isDownload = true;
-    }
-    return isDownload;
-  });
-  return isDownload;
-};
 const LOCAL_PLUGIN_JSON = 'localPluginJson';
+const installed = (): Market.Plugin[] => window.market.getLocalPlugins();
+const installedFlags = (
+  plugins: Market.Plugin[],
+  localPlugins: Market.Plugin[]
+) => {
+  const names = new Set(localPlugins.map((plugin) => plugin.name));
+  return plugins.map((plugin) => ({
+    ...plugin,
+    isdownload: names.has(plugin.name),
+  }));
+};
+
 export default createStore({
   state: {
-    totalPlugins: [],
-    localPlugins: [],
+    totalPlugins: [] as Market.Plugin[],
+    localPlugins: [] as Market.Plugin[],
     searchValue: '',
-    active: ['finder'],
+    marketStatus: 'loading',
+  },
+  getters: {
+    installedPlugins: (state) =>
+      state.localPlugins.filter(
+        (plugin) => plugin.name !== 'rubick-system-feature'
+      ),
   },
   mutations: {
     commonUpdate(state: any, payload) {
-      Object.keys(payload).forEach((key) => {
-        state[key] = payload[key];
-      });
+      Object.assign(state, payload);
     },
-    setSearchValue(state: any, payload) {
-      state.searchValue = payload;
+    setSearchValue(state, value) {
+      state.searchValue = value;
     },
   },
   actions: {
-    async saveLocalPlugins({ dispatch, state }, plugins) {
-      // 先移除
+    async saveLocalPlugins({ dispatch }, plugins) {
       window.rubick.db.remove(LOCAL_PLUGIN_JSON);
       window.rubick.db.put({
         _id: LOCAL_PLUGIN_JSON,
@@ -39,100 +44,57 @@ export default createStore({
       });
       await dispatch('init');
     },
-    async deleteLocalPlugins({ dispatch, state }) {
-      // 先移除
+    async deleteLocalPlugins({ dispatch }) {
       window.rubick.db.remove(LOCAL_PLUGIN_JSON);
       await dispatch('init');
     },
     async init({ commit }) {
-      const tPlugins = await request.getTotalPlugins();
-      const lTPlugins = window.rubick.db.get(LOCAL_PLUGIN_JSON);
-      const totalPlugins = tPlugins.concat(JSON.parse(lTPlugins?.data || '[]'));
-
-      const localPlugins = window.market.getLocalPlugins();
-
-      totalPlugins.forEach((origin: Market.Plugin) => {
-        origin.isdownload = isDownload(origin, localPlugins);
-        origin.isloading = false;
-      });
-      // 修复卸载失败，一直转圈的问题。
-      localPlugins.forEach((origin: Market.Plugin) => {
-        origin.isloading = false;
-      });
-
+      // The installed library is local and must render even when the market is offline.
       commit('commonUpdate', {
-        localPlugins,
-        totalPlugins,
+        localPlugins: installed(),
+        marketStatus: 'loading',
       });
+      try {
+        const remote = await request.getTotalPlugins();
+        if (!Array.isArray(remote))
+          throw new Error('Unexpected market response');
+        const saved = window.rubick.db.get(LOCAL_PLUGIN_JSON);
+        const custom = JSON.parse(saved?.data || '[]');
+        const localPlugins = installed();
+        const totalPlugins = installedFlags(
+          remote.concat(custom),
+          localPlugins
+        );
+        commit('commonUpdate', {
+          localPlugins,
+          totalPlugins,
+          marketStatus: 'ready',
+        });
+      } catch {
+        commit('commonUpdate', { marketStatus: 'error' });
+      }
     },
     startDownload({ commit, state }, name) {
-      const totalPlugins = JSON.parse(JSON.stringify(state.totalPlugins));
-      totalPlugins.forEach((origin: Market.Plugin) => {
-        if (origin.name === name) {
-          origin.isloading = true;
-        }
-      });
       commit('commonUpdate', {
-        totalPlugins,
+        totalPlugins: state.totalPlugins.map((plugin) =>
+          plugin.name === name ? { ...plugin, isloading: true } : plugin
+        ),
       });
     },
-
-    startUnDownload({ commit, state }, name) {
-      const localPlugins = window.market.getLocalPlugins();
-      localPlugins.forEach((origin: Market.Plugin) => {
-        if (origin.name === name) {
-          origin.isloading = true;
-        }
-      });
-      commit('commonUpdate', {
-        localPlugins,
-      });
+    finishDownload({ commit, state }, name) {
+      const localPlugins = installed();
+      const totalPlugins = installedFlags(state.totalPlugins, localPlugins).map(
+        (plugin) =>
+          plugin.name === name ? { ...plugin, isloading: false } : plugin
+      );
+      commit('commonUpdate', { localPlugins, totalPlugins });
     },
-
-    errorUnDownload({ commit, state }, name) {
-      const localPlugins = window.market.getLocalPlugins();
-      // 修复卸载失败，一直转圈的问题。
-      localPlugins.forEach((origin: Market.Plugin) => {
-        if (origin.name === name) {
-          origin.isloading = false;
-        }
-      });
-
+    updateLocalPlugin({ commit, state }) {
+      const localPlugins = installed();
       commit('commonUpdate', {
         localPlugins,
-      });
-    },
-
-    successDownload({ commit, state }, name) {
-      const totalPlugins = JSON.parse(JSON.stringify(state.totalPlugins));
-      totalPlugins.forEach((origin: Market.Plugin) => {
-        if (origin.name === name) {
-          origin.isloading = false;
-          origin.isdownload = true;
-        }
-      });
-      const localPlugins = window.market.getLocalPlugins();
-
-      commit('commonUpdate', {
-        totalPlugins,
-        localPlugins,
-      });
-    },
-
-    async updateLocalPlugin({ commit }) {
-      const localPlugins = window.market.getLocalPlugins();
-      const totalPlugins = await request.getTotalPlugins();
-
-      totalPlugins.forEach((origin: Market.Plugin) => {
-        origin.isdownload = isDownload(origin, localPlugins);
-        origin.isloading = false;
-      });
-
-      commit('commonUpdate', {
-        localPlugins,
-        totalPlugins,
+        totalPlugins: installedFlags(state.totalPlugins, localPlugins),
       });
     },
   },
-  modules: {},
 });

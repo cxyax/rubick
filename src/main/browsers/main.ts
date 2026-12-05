@@ -30,10 +30,13 @@ export default () => {
       resizable: true,
       width: WINDOW_WIDTH,
       frame: false,
+      roundedCorners: false, // The transparent macOS launcher draws its own smaller corners.
       title: '拉比克',
       show: false,
       skipTaskbar: true,
-      backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c28' : '#fff',
+      // Transparent corners let the launcher itself shrink, not just its contents.
+      transparent: process.platform === 'darwin',
+      backgroundColor: process.platform === 'darwin' ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#1c1c28' : '#fff',
       webPreferences: {
         webSecurity: false,
         backgroundThrottling: false,

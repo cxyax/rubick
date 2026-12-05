@@ -1,115 +1,365 @@
-/**
- * 从本机 uTools 插件目录读取插件清单，并将插件副本交给 Rubick 管理。
- * 此模块不修改 uTools 的插件文件或用户数据。
- */
+/** Scan and copy installed uTools packages without running them or editing the source. */
 import { app } from 'electron';
 import fs from 'fs-extra';
 import originalFs from 'original-fs';
 import path from 'path';
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
+import { extractFile, statFile, uncache } from '@electron/asar';
 import { pathToFileURL } from 'url';
 import { promisify } from 'util';
 import { PLUGIN_INSTALL_DIR } from '@/common/constans/main';
+import {
+  getUtoolsPluginFolder,
+  resolvePluginResource,
+  utoolsPluginFolders,
+} from './pluginResources';
 
-/** 原样复制 ASAR 文件，避免 Electron 将包本身解析为虚拟目录。 */
 const copyArchive = promisify(originalFs.copyFile);
+const commandTypes = new Set([
+  'regex',
+  'over',
+  'img',
+  'image',
+  'file',
+  'files',
+]);
 
-/** 从 uTools 导入插件的逐项结果。 */
-interface UtoolsImportResult {
-  /** 成功导入的插件名称。 */
+type ImportCandidate = {
+  id: string;
+  name: string;
+  description?: string;
+  version?: string;
+  status: 'available' | 'reimport' | 'blocked';
+  reason?: string;
+  warnings?: string[];
+};
+
+type ImportResult = {
   imported: string[];
-  /** 已安装或目标目录已占用的插件名称。 */
+  reimported: string[];
   skipped: string[];
-  /** 无法导入的插件及原因。 */
   failed: { name: string; reason: string }[];
+};
+
+type InstalledPlugin = { name: string; source?: string; sourcePluginName?: string };
+let importing = false;
+const changingPlugins = new Set<string>();
+
+const pathPresent = (folder: string): boolean => {
+  try {
+    fs.lstatSync(folder);
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+};
+
+const text = (value: unknown) =>
+  typeof value === 'string' ? value.trim() : '';
+
+function isUtoolsDeveloperTool(manifest) {
+  const name = text(manifest.name).toLowerCase();
+  const title = text(manifest.pluginName).toLowerCase().replace(/\s/g, '');
+  return (
+    ['developer', 'utools-developer', 'utools-devtools'].includes(name) ||
+    [
+      'utools开发者工具',
+      'utools开发者工具插件',
+      'utoolsdevelopertools',
+    ].includes(title)
+  );
 }
 
-/** 限定插件清单中的资源路径位于插件包内。 */
-function resolvePluginResource(value: string): string {
-  if (typeof value !== 'string' || !value || path.isAbsolute(value) ||
-      value.split(/[\\/]/).includes('..') || /^[a-zA-Z]:/.test(value)) {
-    throw new Error('插件资源路径无效');
+async function getSourceArchives() {
+  const dir = path.join(app.getPath('appData'), 'uTools', 'plugins');
+  try {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    return new Map<string, string>(
+      entries
+        .filter((entry) => entry.isFile() && entry.name.endsWith('.asar'))
+        .map(({ name }) => [name, path.join(dir, name)])
+    );
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new Error(
+        '未找到 uTools 插件目录，请确认本机已安装 uTools 和插件。'
+      );
+    }
+    throw error;
   }
-  return value;
 }
 
-/** 扫描本机 uTools 插件包，逐个复制并登记可识别的插件。 */
-export async function importFromUtools(registerPlugin): Promise<UtoolsImportResult> {
-  const sourceDir = path.join(app.getPath('appData'), 'uTools', 'plugins');
-  if (!fs.existsSync(sourceDir)) {
-    throw new Error('未找到 uTools 插件目录，请确认已安装 uTools');
-  }
-  const result: UtoolsImportResult = { imported: [], skipped: [], failed: [] };
-  const archives = (await fs.readdir(sourceDir)).filter((name) => name.endsWith('.asar'));
-  const targetRoot = path.join(PLUGIN_INSTALL_DIR, 'node_modules');
-  await fs.ensureDir(targetRoot);
-
-  for (const archive of archives) {
-    const source = path.join(sourceDir, archive);
-    let displayName = archive;
-    let createdDir = '';
+async function inspectArchive(
+  id: string,
+  source: string,
+  installed: Map<string, InstalledPlugin>,
+  archiveFile = 'plugin.asar'
+) {
+  const candidate: ImportCandidate = { id, name: id, status: 'blocked' };
+  try {
+    let manifest;
     try {
-      // Electron 的文件系统支持直接读取 asar 内的插件清单。
-      const manifest = JSON.parse(await fs.readFile(path.join(source, 'plugin.json'), 'utf8'));
-      displayName = manifest.pluginName || manifest.name || archive;
-      if (!Array.isArray(manifest.features) ||
-          manifest.features.some((feature) => !feature || !Array.isArray(feature.cmds))) {
-        throw new Error('插件功能清单格式不受支持');
+      // Electron caches ASAR contents by path. uTools can update a package in place.
+      uncache(source);
+      const info = statFile(source, 'plugin.json', false);
+      if (!('size' in info) || !info.size || info.size > 2 * 1024 * 1024)
+        throw new Error('Invalid manifest size');
+      manifest = JSON.parse(extractFile(source, 'plugin.json').toString('utf8').replace(/^\uFEFF/, ''));
+    } catch {
+      throw new Error('无法读取插件清单 plugin.json');
+    }
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+      throw new Error('插件清单格式无效');
+    }
+    if (isUtoolsDeveloperTool(manifest)) return null;
+
+    const identity = text(manifest.name) || path.basename(id, '.asar');
+    const name = 'utools-' + createHash('md5').update(identity).digest('hex');
+    candidate.name = text(manifest.pluginName) || identity;
+    candidate.description = text(manifest.description);
+    candidate.version = text(manifest.version);
+
+    const folders = utoolsPluginFolders(PLUGIN_INSTALL_DIR, name);
+    const [targetDir] = folders;
+    const previous = installed.get(name);
+    const replacing = previous?.source === 'utools' && previous.sourcePluginName === identity;
+    if (previous && !replacing) throw new Error('Rubick 已安装同名插件，不能覆盖');
+    if (!replacing && folders.some(pathPresent)) {
+      throw new Error('Rubick 中已有未登记的同名插件文件，请先清理原副本');
+    }
+    if (
+      manifest.platform?.length &&
+      (!Array.isArray(manifest.platform) ||
+        !manifest.platform.includes(process.platform))
+    ) {
+      throw new Error('插件不支持当前操作系统');
+    }
+    if (!Array.isArray(manifest.features)) {
+      throw new Error('插件功能清单格式不受支持');
+    }
+    const warnings = new Set<string>();
+    const features = manifest.features.flatMap((feature) => {
+      if (!text(feature?.code) || !Array.isArray(feature.cmds)) {
+        warnings.add('部分功能的清单格式不受支持');
+        return [];
       }
-      if (manifest.platform && (!Array.isArray(manifest.platform) || !manifest.platform.includes(process.platform))) {
-        throw new Error('插件不支持当前操作系统');
+      const cmds = feature.cmds.filter((cmd) => {
+        if (typeof cmd === 'string') return !!text(cmd);
+        if (!cmd || !text(cmd.label) || !commandTypes.has(cmd.type)) {
+          warnings.add(
+            cmd?.type === 'window'
+              ? '不支持由前台窗口触发的功能'
+              : '有功能的触发方式不受支持'
+          );
+          return false;
+        }
+        return true;
+      });
+      return cmds.length
+        ? [
+            {
+              ...feature,
+              cmds,
+              explain: text(feature.explain) || text(feature.description),
+              dynamic: undefined,
+            },
+          ]
+        : [];
+    });
+    if (!features.length) throw new Error('没有 Rubick 可以识别的插件功能');
+
+    const resource = async (key: string) => {
+      const value = manifest[key];
+      if (value == null || value === '') return '';
+      const relative = path.relative(source, resolvePluginResource(source, value));
+      try {
+        const info = statFile(source, relative);
+        if ('size' in info && (!info.unpacked || (await fs.stat(path.join(source + '.unpacked', relative))).isFile()))
+          return relative;
+      } catch {
+        // Reject manifest references to files that are absent from the package.
       }
-      const identity = String(manifest.name || path.basename(archive, '.asar'));
-      const name = `utools-${createHash('md5').update(identity).digest('hex')}`;
-      const targetDir = path.join(targetRoot, name);
-      if (global.LOCAL_PLUGINS.getLocalPlugins().some((plugin) => plugin.name === name) || fs.existsSync(targetDir)) {
-        result.skipped.push(displayName);
+      if (key === 'logo') return '';
+      throw new Error(key === 'main' ? '缺少插件入口文件' : '缺少插件预加载脚本');
+    };
+    const [main, preload, logo] = await Promise.all(
+      ['main', 'preload', 'logo'].map(resource)
+    );
+    if (!main && !preload) throw new Error('没有插件入口或预加载脚本');
+    const unpacked = await fs.pathExists(source + '.unpacked');
+    if (unpacked)
+      warnings.add('包含独立文件，原生模块可能与当前系统或运行时不兼容');
+    if (manifest.ai || manifest.tools)
+      warnings.add('插件声明了当前不支持的 AI 或工具集成');
+    if (features.some((feature) => feature.mainPush))
+      warnings.add('搜索框不会自动获取插件的实时预览，可直接运行对应功能');
+    const archive = path.join(targetDir, archiveFile);
+    const height = manifest.pluginSetting?.height;
+    const plugin = {
+      name,
+      pluginName: candidate.name,
+      description: candidate.description,
+      author: text(manifest.author),
+      version: candidate.version,
+      source: 'utools',
+      sourcePluginName: identity,
+      archiveFile,
+      pluginType: 'ui',
+      features,
+      platform:
+        Array.isArray(manifest.platform) && manifest.platform.length
+          ? manifest.platform
+          : undefined,
+      pluginSetting:
+        Number.isFinite(height) && height >= 0 ? { height } : undefined,
+      main: main
+        ? path.posix.join(archiveFile, main.split(path.sep).join('/'))
+        : '',
+      preload,
+      logo: logo ? pathToFileURL(path.join(archive, logo)).href : '',
+      compatibilityWarnings: [...warnings],
+    };
+    return {
+      candidate: {
+        ...candidate,
+        status: replacing ? 'reimport' as const : 'available' as const,
+        warnings: [...warnings],
+      },
+      plugin,
+      folders,
+      unpacked,
+    };
+  } catch (error) {
+    return {
+      candidate: { ...candidate, reason: error.message || String(error) },
+    };
+  } finally {
+    uncache(source);
+  }
+}
+
+const installedPlugins = () =>
+  new Map<string, InstalledPlugin>(
+    global.LOCAL_PLUGINS.getLocalPlugins().map((plugin) => [plugin.name, plugin])
+  );
+
+export async function scanUtoolsPlugins(): Promise<ImportCandidate[]> {
+  const installed = installedPlugins();
+  const candidates: ImportCandidate[] = [];
+  for (const [id, source] of await getSourceArchives()) {
+    const entry = await inspectArchive(id, source, installed);
+    if (entry) candidates.push(entry.candidate);
+  }
+  return candidates.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+}
+
+export async function importFromUtools(
+  ids: string[],
+  registerPlugin: (plugin, replacing: boolean) => void,
+  reimportIds: string[] = [],
+  isRunning: (name: string) => boolean = () => false
+): Promise<ImportResult> {
+  const result: ImportResult = { imported: [], reimported: [], skipped: [], failed: [] };
+  if (!Array.isArray(ids) || !ids.length) return result;
+  if (importing) throw new Error('已有导入任务正在进行，请稍后再试');
+  importing = true;
+  try {
+    const sources = await getSourceArchives();
+    const replacements = new Set(Array.isArray(reimportIds) ? reimportIds : []);
+    const completed = new Set<string>();
+    for (const id of new Set(ids)) {
+      if (typeof id !== 'string') continue;
+      const source = sources.get(id);
+      if (!source) {
+        result.failed.push({ name: id, reason: '未找到此插件包，请重新扫描' });
         continue;
       }
-      const main = manifest.main ? resolvePluginResource(manifest.main) : '';
-      const preload = manifest.preload ? resolvePluginResource(manifest.preload) : '';
-      const logo = manifest.logo ? resolvePluginResource(manifest.logo) : '';
-      // 独占创建目标目录，避免覆盖其他插件或本地文件。
-      await fs.mkdir(targetDir);
-      createdDir = targetDir;
-      const targetArchive = path.join(targetDir, 'plugin.asar');
-      // 清单仍通过 Electron 读取，插件包本体则使用原始文件系统复制。
-      await copyArchive(source, targetArchive, originalFs.constants.COPYFILE_EXCL);
-      if (await fs.pathExists(`${source}.unpacked`)) {
-        await fs.copy(`${source}.unpacked`, `${targetArchive}.unpacked`, { overwrite: false, errorOnExist: true });
+      const entry = await inspectArchive(id, source, installedPlugins());
+      if (!entry) continue; // The official developer tool is never imported, even via IPC.
+      const { candidate, plugin, folders, unpacked } = entry;
+      if (!plugin || !folders) {
+        result.failed.push({ name: candidate.name, reason: candidate.reason });
+        continue;
       }
-      const plugin = {
-        ...manifest,
-        name,
-        source: 'utools',
-        sourcePluginName: identity,
-        pluginType: 'ui',
-        features: manifest.features.map((feature) => ({
-          ...feature,
-          explain: feature.explain || feature.description || '',
-        })),
-        main: main ? path.join('plugin.asar', main) : '',
-        preload,
-        logo: logo ? pathToFileURL(path.join(targetArchive, logo)).href : '',
-        development: undefined,
-      };
-      // 复制完成后才写入 Rubick 的已安装列表。
-      registerPlugin(plugin);
-      createdDir = '';
-      result.imported.push(displayName);
-    } catch (error) {
-      // 仅清理本次新建且尚未登记的目录。
-      if (createdDir) await fs.remove(createdDir);
-      result.failed.push({ name: displayName, reason: error.message || String(error) });
+      const replacing = candidate.status === 'reimport';
+      if (completed.has(plugin.name) || (replacing && !replacements.has(id))) {
+        result.skipped.push(candidate.name);
+        continue;
+      }
+
+      if (changingPlugins.has(plugin.name)) {
+        result.failed.push({ name: candidate.name, reason: '此插件正在卸载，请稍后再导入' });
+        continue;
+      }
+      const [targetDir] = folders;
+      let staging = '';
+      let previousDir: string | undefined;
+      let published = false;
+      let keepBackup = false;
+      changingPlugins.add(plugin.name);
+      try {
+        const parent = path.dirname(targetDir);
+        await fs.ensureDir(parent);
+        staging = await fs.mkdtemp(path.join(parent, '.rubick-import-'));
+        const nextDir = path.join(staging, 'next');
+        await fs.mkdir(nextDir);
+        // A new path is required even after uninstall, since old ASAR handles can survive.
+        const archiveFile = 'plugin-' + randomBytes(8).toString('hex') + '.asar';
+        const stagedArchive = path.join(nextDir, archiveFile);
+        await copyArchive(source, stagedArchive, originalFs.constants.COPYFILE_EXCL);
+        if (unpacked) {
+          await fs.copy(source + '.unpacked', stagedArchive + '.unpacked', {
+            overwrite: false,
+            errorOnExist: true,
+          });
+        }
+        const staged = await inspectArchive(id, stagedArchive, installedPlugins(), archiveFile);
+        if (!staged?.plugin || staged.plugin.name !== plugin.name || staged.candidate.status !== candidate.status) {
+          throw new Error(staged?.candidate.reason || '插件包或安装状态已变化，请重新扫描');
+        }
+        if (replacing && isRunning(plugin.name)) {
+          throw new Error('请先关闭此插件及其独立窗口，再重新导入');
+        }
+        // Commit in one turn so the launcher cannot open the old copy during the swap.
+        const existingDir = folders.find(pathPresent);
+        if (existingDir) {
+          if (!replacing) throw new Error('Rubick 中已有同名插件文件，请重新扫描');
+          fs.renameSync(existingDir, path.join(staging, 'previous'));
+          previousDir = existingDir;
+        }
+        fs.renameSync(nextDir, targetDir);
+        published = true;
+        registerPlugin(staged.plugin, replacing);
+        completed.add(plugin.name);
+        (replacing ? result.reimported : result.imported).push(staged.candidate.name);
+      } catch (error) {
+        let reason = error.message || String(error);
+        try {
+          if (published) fs.renameSync(targetDir, path.join(staging, 'next'));
+          if (previousDir) fs.renameSync(path.join(staging, 'previous'), previousDir);
+        } catch (rollbackError) {
+          keepBackup = true;
+          reason += `；未能恢复原副本，文件保留在 ${staging}：${rollbackError.message}`;
+        }
+        result.failed.push({ name: candidate.name, reason });
+      } finally {
+        if (staging && !keepBackup) await fs.remove(staging).catch(() => undefined);
+        changingPlugins.delete(plugin.name);
+      }
     }
+    return result;
+  } finally {
+    importing = false;
   }
-  return result;
 }
 
-/** 删除 Rubick 保存的 uTools 插件副本，不触碰原始插件目录。 */
 export async function removeImportedUtoolsPlugin(name: string): Promise<void> {
-  if (!/^utools-[a-f0-9]{32}$/.test(name)) {
-    throw new Error('导入插件标识无效');
+  if (changingPlugins.has(name)) throw new Error('此插件正在导入或卸载，请稍后再试');
+  changingPlugins.add(name);
+  try {
+    await fs.remove(getUtoolsPluginFolder(PLUGIN_INSTALL_DIR, name));
+  } finally {
+    changingPlugins.delete(name);
   }
-  await fs.remove(path.join(PLUGIN_INSTALL_DIR, 'node_modules', name));
 }
