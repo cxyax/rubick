@@ -12,6 +12,8 @@ import commonConst from '../common/utils/commonConst';
 import API from './common/api';
 import createTray from './common/tray';
 import registerHotKey from './common/registerHotKey';
+import { showLauncher } from './common/launcherMotion';
+import { activateLauncher } from './common/caretPaste';
 import localConfig from './common/initLocalConfig';
 import {
   getSearchFiles,
@@ -94,18 +96,16 @@ class App {
     app.on('second-instance', (event, commandLine, workingDirectory) => {
       const files = getSearchFiles(commandLine, workingDirectory);
       const win = this.windowCreator.getWindow();
-      // 当运行第二个实例时,将会聚焦到myWindow这个窗口
-      // 如果有文件列表作为参数，说明是命令行启动
-      if (win) {
-        if (win.isMinimized()) {
-          win.restore();
+      if (!win || win.isDestroyed()) return;
+      void activateLauncher(win, () => {
+        if (process.platform !== 'darwin') {
+          if (win.isMinimized()) win.restore();
+          win.focus();
+          if (!files.length) return;
         }
-        win.focus();
-        if (files.length > 0) {
-          win.show();
-          putFileToRubick(win.webContents, files);
-        }
-      }
+        showLauncher(win);
+        if (files.length) putFileToRubick(win.webContents, files);
+      });
     });
     app.on('activate', () => {
       if (!this.windowCreator.getWindow()) {

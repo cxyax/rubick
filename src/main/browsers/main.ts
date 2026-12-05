@@ -3,6 +3,8 @@ import path from 'path';
 import { createProtocol } from 'vue-cli-plugin-electron-builder/lib';
 // import versonHandler from '../common/versionHandler';
 import localConfig from '@/main/common/initLocalConfig';
+import { enableLauncherMotion, hideLauncher } from '@/main/common/launcherMotion';
+import { createLauncherPresenter } from '@/main/common/launcherPresenter';
 import {
   WINDOW_HEIGHT,
   WINDOW_MIN_HEIGHT,
@@ -42,6 +44,7 @@ export default () => {
         spellcheck: false,
       },
     });
+    enableLauncherMotion(win, createLauncherPresenter(win));
     if (process.env.WEBPACK_DEV_SERVER_URL) {
       // Load the url of the dev server if in development mode
       win.loadURL(process.env.WEBPACK_DEV_SERVER_URL as string);
@@ -77,8 +80,8 @@ export default () => {
     // 判断失焦是否隐藏
     win.on('blur', async () => {
       const config = await localConfig.getConfig();
-      if (config.perf.common.hideOnBlur) {
-        win.hide();
+      if (win && !win.isDestroyed() && win.isVisible() && !win.isFocused() && config.perf.common.hideOnBlur) {
+        hideLauncher(win);
       }
     });
   };

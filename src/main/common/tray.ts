@@ -4,6 +4,8 @@ import pkg from '../../../package.json';
 import os from 'os';
 import commonConst from '@/common/utils/commonConst';
 import { guide } from '../browsers';
+import { activateLauncher } from './caretPaste';
+import { showLauncher } from './launcherMotion';
 
 function createTray(window: BrowserWindow): Promise<Tray> {
   return new Promise((resolve) => {
@@ -21,10 +23,12 @@ function createTray(window: BrowserWindow): Promise<Tray> {
     const appIcon = new Tray(path.join(__static, icon));
 
     const openSettings = () => {
-      window.webContents.executeJavaScript(
-        `window.rubick && window.rubick.openMenu && window.rubick.openMenu({ code: "settings" })`
-      );
-      window.show();
+      void activateLauncher(window, () => {
+        window.webContents.executeJavaScript(
+          `window.rubick && window.rubick.openMenu && window.rubick.openMenu({ code: "settings" })`
+        );
+        showLauncher(window);
+      });
     };
 
     const createContextMenu = () =>
@@ -55,7 +59,7 @@ function createTray(window: BrowserWindow): Promise<Tray> {
         {
           label: '显示',
           click() {
-            window.show();
+            void activateLauncher(window, () => showLauncher(window));
           },
         },
         {

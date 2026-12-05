@@ -10,6 +10,8 @@ import {
 import screenCapture from '@/core/screen-capture';
 import localConfig from '@/main/common/initLocalConfig';
 import winPosition from './getWinPosition';
+import { activateLauncher } from './caretPaste';
+import { hideLauncher, launcherIsOpen, showLauncher } from './launcherMotion';
 import { uIOhook, UiohookKey } from 'uiohook-napi';
 
 const registerHotKey = (mainWindow: BrowserWindow): void => {
@@ -60,21 +62,24 @@ const registerHotKey = (mainWindow: BrowserWindow): void => {
 
   // 显示主窗口
   function mainWindowPopUp() {
-    const currentShow = mainWindow.isVisible() && mainWindow.isFocused();
-    if (currentShow) {
-      mainWindow.blur(); // 先失去焦点，使焦点恢复到之前的应用程序
-      mainWindow.hide();
+    if (launcherIsOpen(mainWindow)) {
+      if (mainWindow.isFocused()) mainWindow.blur();
+      hideLauncher(mainWindow);
       return;
     }
-    const { x: wx, y: wy } = winPosition.getPosition();
-    mainWindow.setAlwaysOnTop(false);
-    mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-    mainWindow.focus();
-    mainWindow.setVisibleOnAllWorkspaces(false, {
-      visibleOnFullScreen: true,
+    void activateLauncher(mainWindow, () => {
+      if (process.platform !== 'darwin') {
+        const { x, y } = winPosition.getPosition();
+        mainWindow.setAlwaysOnTop(false);
+        // Preserve the existing workspace handoff on other window managers.
+        // setVisibleOnAllWorkspaces is a no-op on Windows.
+        mainWindow.setVisibleOnAllWorkspaces(true);
+        mainWindow.focus();
+        mainWindow.setVisibleOnAllWorkspaces(false);
+        mainWindow.setPosition(x, y);
+      }
+      showLauncher(mainWindow);
     });
-    mainWindow.setPosition(wx, wy);
-    mainWindow.show();
   }
 
   const init = async () => {
@@ -114,25 +119,22 @@ const registerHotKey = (mainWindow: BrowserWindow): void => {
       // mainWindow.show();
     });
 
-    // 添加局部快捷键监听
-    mainWindow.webContents.on('before-input-event', (event, input) => {
-      if (input.key.toLowerCase() === 'w'
-        && (input.control || input.meta) && !input.alt && !input.shift) {
-        event.preventDefault();
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.hide();
-        }
-      }
-    });
-
     // 注册自定义全局快捷键
     config.global.forEach((sc) => {
       if (!sc.key || !sc.value) return;
       globalShortcut.register(sc.key, () => {
-        mainWindow.webContents.send('global-short-key', sc.value);
+        void activateLauncher(mainWindow, () => mainWindow.webContents.send('global-short-key', sc.value));
       });
     });
   };
+
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key.toLowerCase() === 'w' &&
+        (input.control || input.meta) && !input.alt && !input.shift) {
+      event.preventDefault();
+      hideLauncher(mainWindow);
+    }
+  });
 
   uIOhookRegister(mainWindowPopUp);
   init();
