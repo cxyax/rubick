@@ -1,3 +1,6 @@
+/**
+ * @module 将剪贴板或系统传入的内容转换成启动器上下文，按内容类型提供本地操作和插件指令。
+ */
 import getCopyFiles from '@/common/utils/getCopyFiles';
 import { clipboard, nativeImage, ipcRenderer } from 'electron';
 import { getGlobal } from '@electron/remote';
@@ -110,7 +113,8 @@ export default ({ currentPlugin, searchValue, openPlugin, setOptionsRef }) => {
       let image;
       if (fileList.length === 1) {
         const file = fileList[0];
-        if (file.isDirectory) options.push(folderOption(file.path));
+        // 单个文件也提供前往所在目录的操作，多选时保留原有批量处理逻辑。
+        if (file.isDirectory || file.isFile) options.push(folderOption(file.path));
         if (file.isFile && /\.(png|jpe?g|gif|webp|bmp|ico)$/i.test(file.path)) {
           const source = nativeImage.createFromPath(file.path);
           if (!source.isEmpty()) image = source.toDataURL();

@@ -1,3 +1,6 @@
+/**
+ * @module 在主进程分发启动器与插件的系统操作，校验调用来源并协调原生窗口、文件和数据访问。
+ */
 import {
   BrowserWindow,
   WebContents,
@@ -28,7 +31,7 @@ import DBInstance from './db';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { WINDOW_HEIGHT } from '@/common/constans/common';
-import { resolveFolderInput } from '@/common/utils/folderInput';
+import { findTargetDirectory, resolveFolderInput } from '@/common/utils/folderInput';
 import { DEFAULT_DETACH_SHORTCUT, getDetachShortcut, matchesDetachShortcut } from '@/common/utils/launcherShortcuts';
 import localConfig from './initLocalConfig';
 import commonConst from '@/common/utils/commonConst';
@@ -103,20 +106,20 @@ class API extends DBInstance {
     ipcMain.handle('launcher:go-to-folder', async (event, input) => {
       if (event.sender !== mainWindow.webContents || typeof input !== 'string') return;
       try {
-        let folder = '';
+        let target: string;
         if (input) {
-          folder = resolveFolderInput(input, app.getPath('home'));
+          target = resolveFolderInput(input, app.getPath('home'));
         } else {
           const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
             title: '前往文件夹',
             properties: ['openDirectory'],
           });
           if (canceled) return;
-          [folder] = filePaths;
+          [target] = filePaths;
         }
-        if (!(await fs.promises.stat(folder).catch(() => null))?.isDirectory()) {
-          return '未找到该文件夹，请检查路径';
-        }
+        // 执行时重新确认目标类型，文件路径只打开所在目录，避免启动关联应用。
+        const folder = await findTargetDirectory(target);
+        if (!folder) return '未找到该文件或文件夹，请检查路径';
         const error = await shell.openPath(folder);
         if (!error) hideLauncher(mainWindow);
         return error;
