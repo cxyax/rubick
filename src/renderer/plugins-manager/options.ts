@@ -20,6 +20,7 @@ import {
 import { isFolderPath } from '@/common/utils/folderInput';
 import type { ResultCategory } from '@/common/utils/launcherCategories';
 import { folderOption } from './goToFolder';
+import { webPageOption } from './openWebPage';
 import pluginClickEvent from './pluginClickEvent';
 import useFocus from './clipboardWatch';
 
@@ -99,6 +100,11 @@ const optionsManager = ({
     if (isFolderPath(payload) && matches('前往文件夹', 'Go to Folder')) {
       options.push(folderOption(payload));
     }
+    // 全局快捷键会自动执行首项，网页仅在用户主动选择搜索结果时打开。
+    if (!strict && matches('打开网页', '默认浏览器', '网址', 'Open in Browser', 'URL')) {
+      const page = webPageOption(payload);
+      if (page) options.push(page);
+    }
     for (const plugin of getGlobal('LOCAL_PLUGINS').getLocalPlugins()) {
       for (const fe of plugin.features || []) {
         if (fe.platform?.length && !fe.platform.includes(process.platform)) continue;
@@ -142,9 +148,10 @@ const optionsManager = ({
     return options.sort(compareSearchResults);
   };
 
-  const applySearch = (value: string, text: string) => {
+  /** 先发布可立即打开的网页，完整搜索完成后再用同一输入的全部结果替换。 */
+  const applySearch = (value: string, text: string, preview?: LauncherAction) => {
     if (currentPlugin.value.name || clipboardFile.value.length) return;
-    optionsRef.value = getOptionsFromSearchValue(value, false, text);
+    optionsRef.value = preview ? [preview] : getOptionsFromSearchValue(value, false, text);
     resolvedQuery.value = value;
     resolvedText.value = text;
   };
@@ -154,8 +161,11 @@ const optionsManager = ({
   });
   watch([searchValue, clipboardText, clipboardFile], ([value, text], [, previousText]) => {
     search.cancel();
-    if (text !== previousText || !value) applySearch(value, text);
-    else search(value, text);
+    if (text !== previousText || !value) return applySearch(value, text);
+    // 手输网址后可以立即回车，插件查询和应用匹配仍沿用防抖。
+    const page = !text && !currentPlugin.value.name && webPageOption(value);
+    if (page) applySearch(value, text, page);
+    search(value, text);
   });
   ipcRenderer.on('launcher:features-changed', () => {
     search.cancel();

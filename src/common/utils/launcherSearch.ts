@@ -16,6 +16,8 @@ export enum SearchRank {
   /** 同名翻译入口优先展示支持传入文本的功能。 */
   TranslationExact,
   FolderPath,
+  /** 完整网址可直接交给系统浏览器打开。 */
+  WebPage,
 }
 
 interface RankedOption {
