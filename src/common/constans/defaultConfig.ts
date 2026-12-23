@@ -1,3 +1,6 @@
+/**
+ * @module 定义启动器初始偏好及快捷键，已有配置的读取和保存由主进程管理。
+ */
 import { DEFAULT_DETACH_SHORTCUT } from '../utils/launcherShortcuts';
 import { DEFAULT_TIME_LIMIT_SECONDS } from '../utils/launcherMemory';
 
@@ -23,7 +26,6 @@ export default {
     },
     common: {
       start: true,
-      space: true,
       hideOnBlur: true,
       autoPast: false,
       clipboardAutoPasteSeconds: DEFAULT_TIME_LIMIT_SECONDS,

@@ -126,7 +126,6 @@ export default {
           clipboardAgeHint: '打开启动器时，只填入时限内复制的内容。更早的内容仍可手动粘贴。',
           clipboardAgeUnavailable: '此系统暂不支持检测复制时间，仍可手动粘贴。',
           autoBoot: '开机启动',
-          spaceExec: '空格键执行打开',
           detachShortcut: '分离快捷键',
           detachRecord: '按组合键设置快捷键；按退格键恢复默认。',
           launcherMode: '搜索框模式',

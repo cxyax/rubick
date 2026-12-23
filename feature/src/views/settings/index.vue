@@ -198,13 +198,6 @@
               )
             }}
           </p>
-          <SettingsRow :label="$t('feature.settings.basic.spaceExec')">
-            <a-switch
-              :aria-label="$t('feature.settings.basic.spaceExec')"
-              :checked="common.space"
-              @change="(checked) => changeLauncherSetting('space', checked)"
-            />
-          </SettingsRow>
         </SettingsSection>
 
         <SettingsSection :title="$t('feature.settings.basic.theme')">
@@ -327,6 +320,9 @@
 </template>
 
 <script setup>
+/**
+ * @module 管理偏好设置分区、启动器选项及快捷键配置，通过本地配置接口保存用户选择。
+ */
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons-vue';
 import debounce from 'lodash.debounce';
 import { computed, onBeforeUnmount, reactive, ref, toRefs, watch } from 'vue';

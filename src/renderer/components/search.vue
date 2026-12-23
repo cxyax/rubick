@@ -96,12 +96,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * @module 管理启动器输入、剪贴板标签和键盘导航，将结果选择与插件输入分别交给对应处理方。
+ */
 import { computed, defineProps, defineEmits, ref } from 'vue';
 import { ipcRenderer, MenuItemConstructorOptions } from 'electron';
 import { CloseOutlined, EditOutlined, MoreOutlined } from '@ant-design/icons-vue';
 import localConfig, { launcherConfig as config, refreshLauncherConfig } from '../confOp';
 import { goToFolder } from '../plugins-manager/goToFolder';
-import { isFolderPath } from '@/common/utils/folderInput';
 import { LAUNCHER_DIGIT_LIMIT } from '@/common/utils/getWindowHeight';
 import { getDetachShortcut } from '@/common/utils/launcherShortcuts';
 import { quickLaunchCommand } from '@/common/utils/quickLaunch';
@@ -201,6 +203,7 @@ const changeValue = (event) => {
   emit('onSearch', event);
 };
 
+/** 处理搜索导航与确认快捷键，保留输入法和普通文本编辑行为。 */
 const onKeydown = (event: KeyboardEvent) => {
   if (event.isComposing || event.key === 'Process') return;
   const { key, code, ctrlKey, metaKey, shiftKey, altKey } = event;
@@ -228,6 +231,7 @@ const onKeydown = (event: KeyboardEvent) => {
     return;
   }
   if (modified) return;
+  // 空格交给输入框处理，只有回车确认当前选中的结果。
   const useHorizontalArrows = props.mode === 'icons' && !text;
   if (key === 'ArrowDown' || (useHorizontalArrows && key === 'ArrowRight')) {
     event.preventDefault();
@@ -235,7 +239,7 @@ const onKeydown = (event: KeyboardEvent) => {
   } else if (key === 'ArrowUp' || (useHorizontalArrows && key === 'ArrowLeft')) {
     event.preventDefault();
     emit('changeCurrent', -1);
-  } else if (key === 'Enter' || (key === ' ' && config.value.perf.common.space && !isFolderPath(text))) {
+  } else if (key === 'Enter') {
     event.preventDefault();
     if (!event.repeat) emit('choosePlugin');
   }

@@ -127,7 +127,6 @@ export default {
           clipboardAgeHint: 'Only recent copies are filled in when the launcher opens. You can still paste older items manually.',
           clipboardAgeUnavailable: 'Copy times can’t be detected on this system. You can still paste manually.',
           autoBoot: 'Launch at login',
-          spaceExec: 'Open with Space',
           detachShortcut: 'Detach shortcut',
           detachRecord: 'Press a key combination to set this shortcut. Press Backspace to restore the default.',
           launcherMode: 'Search layout',
