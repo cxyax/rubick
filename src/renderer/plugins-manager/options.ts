@@ -1,3 +1,7 @@
+/**
+ * @module 汇总启动器的应用、插件和内置操作，统一处理输入检索与剪贴板指令筛选。
+ * 插件的可用指令由本地注册表提供，执行时沿用原始指令和文本载荷。
+ */
 import { computed, ref, watch } from 'vue';
 import debounce from 'lodash.debounce';
 import { ipcRenderer } from 'electron';
@@ -46,17 +50,31 @@ const optionsManager = ({
     options[0]?.click();
   });
 
+  /** 为匹配到的指令设置优先级，并在翻译结果中标明提供功能的插件。 */
   const pluginOption = (plugin, fe, cmd, payload: string, hit?: NameMatch) => {
     const name = commandLabel(cmd);
+    const translation = /翻[译譯]|互[译譯]|\btranslat(?:e|ion|or)\b/i.test(name);
+    let rank = hit?.rank ?? SearchRank.Handler;
+    let desc = fe.explain;
+    if (translation) {
+      // 普通文本优先交给翻译处理，同名精确匹配则优先展示能接收原文的插件。
+      if (!hit) rank = SearchRank.Translation;
+      if (rank === SearchRank.Exact && fe.cmds.some((item) =>
+        typeof item !== 'string' && matchesTextCommand(item, payload)
+      )) rank = SearchRank.TranslationExact;
+      if (plugin.pluginName && !desc?.includes(plugin.pluginName)) {
+        desc = [plugin.pluginName, desc].filter(Boolean).join(' · ');
+      }
+    }
     const option = {
       name,
       value: 'plugin',
       icon: plugin.logo,
-      desc: fe.explain,
+      desc,
       type: plugin.pluginType,
       resultCategory: 'plugin' as const,
       match: hit?.match,
-      rank: hit?.rank ?? SearchRank.Handler,
+      rank,
       click: () => pluginClickEvent({
         plugin,
         fe,
@@ -69,23 +87,41 @@ const optionsManager = ({
     return option;
   };
 
-  const getOptionsFromSearchValue = (value, strict = false) => {
-    const localPlugins = getGlobal('LOCAL_PLUGINS').getLocalPlugins();
+  /** 直接输入时按原文检索，有剪贴板标签时只用搜索框内容筛选能处理该原文的操作。 */
+  const getOptionsFromSearchValue = (value, strict = false, text = '') => {
     const options: RankedAction[] = [];
-    const query = String(value);
-    if (!query.trim()) return options;
-    if (isFolderPath(query)) options.push(folderOption(query));
-    for (const plugin of localPlugins) {
+    const query = String(value).trim();
+    const payload = text || String(value);
+    if (!payload.trim()) return options;
+    /** 剪贴板模式可按操作名称、插件名称或功能说明缩小结果范围。 */
+    const matches = (...labels: string[]) =>
+      !text || !query || labels.some((label) => matchName(label, query));
+    if (isFolderPath(payload) && matches('前往文件夹', 'Go to Folder')) {
+      options.push(folderOption(payload));
+    }
+    for (const plugin of getGlobal('LOCAL_PLUGINS').getLocalPlugins()) {
       for (const fe of plugin.features || []) {
         if (fe.platform?.length && !fe.platform.includes(process.platform)) continue;
-        for (const cmd of fe.cmds || []) {
+        const cmds = fe.cmds || [];
+        const featureMatch = text && matches(plugin.pluginName, fe.explain, ...cmds.filter((cmd) => typeof cmd === 'string'));
+        // 在单个功能内合并同名入口，不同插件或功能的翻译入口分别保留。
+        const labels = new Set<string>();
+        for (const cmd of cmds) {
           const keyword = typeof cmd === 'string';
-          if (!keyword && (strict || !matchesTextCommand(cmd, query))) continue;
-          const hit = matchName(commandLabel(cmd), query);
-          if (!keyword || hit) options.push(pluginOption(plugin, fe, cmd, query, hit));
+          if (keyword ? !!text : strict || !matchesTextCommand(cmd, payload)) continue;
+          const label = commandLabel(cmd);
+          if (labels.has(label)) continue;
+          const hit = matchName(label, query);
+          if (!hit && (keyword || (text && !featureMatch))) continue;
+          // 搜索指令名时优先打开其关键词入口，避免把“翻译”本身作为待译原文。
+          if (!text && !keyword && hit && cmds.includes(label)) continue;
+          labels.add(label);
+          options.push(pluginOption(plugin, fe, cmd, payload, hit));
         }
       }
     }
+    if (text) return options.sort(compareSearchResults);
+    // 应用仅参与普通检索，避免剪贴板的筛选词误启动应用。
     const seen = new Set();
     for (const app of appList.value || []) {
       if (seen.has(app)) continue;
@@ -106,29 +142,9 @@ const optionsManager = ({
     return options.sort(compareSearchResults);
   };
 
-  const getTextHandlers = (text: string, query: string) => {
-    const options: RankedAction[] = [];
-    const matches = (...labels: string[]) =>
-      !query || labels.some((label) => matchName(label, query));
-    if (isFolderPath(text) && matches('前往文件夹', 'Go to Folder')) options.push(folderOption(text));
-    for (const plugin of getGlobal('LOCAL_PLUGINS').getLocalPlugins()) {
-      for (const fe of plugin.features || []) {
-        if (fe.platform?.length && !fe.platform.includes(process.platform)) continue;
-        const cmds = fe.cmds || [];
-        const featureMatch = matches(plugin.pluginName, fe.explain, ...cmds.filter((cmd) => typeof cmd === 'string'));
-        for (const cmd of cmds) {
-          if (typeof cmd === 'string' || !matchesTextCommand(cmd, text)) continue;
-          const hit = matchName(commandLabel(cmd), query);
-          if (featureMatch || hit) options.push(pluginOption(plugin, fe, cmd, text, hit));
-        }
-      }
-    }
-    return options.sort(compareSearchResults);
-  };
-
   const applySearch = (value: string, text: string) => {
     if (currentPlugin.value.name || clipboardFile.value.length) return;
-    optionsRef.value = text ? getTextHandlers(text, value.trim()) : value ? getOptionsFromSearchValue(value) : [];
+    optionsRef.value = getOptionsFromSearchValue(value, false, text);
     resolvedQuery.value = value;
     resolvedText.value = text;
   };

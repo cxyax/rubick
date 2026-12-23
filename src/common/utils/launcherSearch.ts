@@ -1,12 +1,20 @@
+/**
+ * @module 统一启动器的名称匹配、高亮范围与排序规则，具体操作由结果提供方执行。
+ */
 import PinyinMatch from 'pinyin-match';
 
+/** 从低到高排列结果，直接命中的名称优先于通用文本处理。 */
 export enum SearchRank {
   Handler,
+  /** 可直接处理输入内容的翻译指令优先于备忘等通用操作。 */
+  Translation,
   Pinyin,
   Substring,
   WordPrefix,
   Prefix,
   Exact,
+  /** 同名翻译入口优先展示支持传入文本的功能。 */
+  TranslationExact,
   FolderPath,
 }
 
